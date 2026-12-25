@@ -33,7 +33,10 @@
       "./plugins/withScreenMirror"
     ],
     "extra": {
-      "eas": {}
-    }
+      "eas": {
+        "projectId": "2ba9ac26-2ccd-4f85-8eb4-a1a9399fcf06"
+      }
+    },
+    "owner": "irishh"
   }
 }
