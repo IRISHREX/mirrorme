@@ -1,0 +1,13 @@
+{
+  "name": "biomechasoft-relay-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight view-only WebSocket relay server for Biomechasoft online screen sharing (Phone→GUI and GUI→GUI).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

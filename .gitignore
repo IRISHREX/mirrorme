@@ -1,6 +1,7 @@
 node_modules/
 .expo/
 dist/
+laptop-gui/dist/
 web-build/
 *.log
 .DS_Store

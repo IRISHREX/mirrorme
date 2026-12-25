@@ -12,13 +12,15 @@ import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 
 class StartMirrorOptionsRecord : Record {
-  @Field var host: String = ""
+  @Field var host: String? = null
   @Field var port: Int = 4789
-  @Field var token: String = ""
+  @Field var token: String? = null
+  @Field var wsUrl: String? = null
   @Field var deviceName: String? = null
   @Field var fps: Int = 15
   @Field var quality: Int = 65
   @Field var maxWidth: Int = 720
+  @Field var audioMode: String = "both"
 }
 
 class ScreenMirrorModule : Module() {
@@ -71,7 +73,7 @@ class ScreenMirrorModule : Module() {
       pendingOptions = options
       pendingPromise = promise
 
-      emitStatus("requesting", "Tap \"Start now\" / \"Allow\" on your phone to share your screen.")
+      emitStatus("requesting", "Tap \"Start now\" / \"Allow\" to share your screen & audio.")
 
       val manager = activity.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
       val captureIntent = manager.createScreenCaptureIntent()
@@ -105,13 +107,15 @@ class ScreenMirrorModule : Module() {
         action = ScreenMirrorService.ACTION_START
         putExtra(ScreenMirrorService.EXTRA_RESULT_CODE, payload.resultCode)
         putExtra(ScreenMirrorService.EXTRA_RESULT_DATA, data)
-        putExtra(ScreenMirrorService.EXTRA_HOST, options.host)
+        putExtra(ScreenMirrorService.EXTRA_HOST, options.host ?: "")
         putExtra(ScreenMirrorService.EXTRA_PORT, options.port)
-        putExtra(ScreenMirrorService.EXTRA_TOKEN, options.token)
+        putExtra(ScreenMirrorService.EXTRA_TOKEN, options.token ?: "")
+        putExtra(ScreenMirrorService.EXTRA_WS_URL, options.wsUrl ?: "")
         putExtra(ScreenMirrorService.EXTRA_DEVICE, options.deviceName ?: Build.MODEL)
         putExtra(ScreenMirrorService.EXTRA_FPS, options.fps)
         putExtra(ScreenMirrorService.EXTRA_QUALITY, options.quality)
         putExtra(ScreenMirrorService.EXTRA_MAX_WIDTH, options.maxWidth)
+        putExtra(ScreenMirrorService.EXTRA_AUDIO_MODE, options.audioMode)
       }
 
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -144,6 +148,10 @@ class ScreenMirrorModule : Module() {
 
     AsyncFunction("updateConfig") { fps: Int, quality: Int, maxWidth: Int ->
       ScreenMirrorService.instance?.updateConfig(fps, quality, maxWidth)
+    }
+
+    AsyncFunction("setAudioMode") { mode: String ->
+      ScreenMirrorService.instance?.setAudioMode(mode)
     }
 
     Function("isMirroring") {

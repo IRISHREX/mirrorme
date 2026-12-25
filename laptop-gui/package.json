@@ -1,15 +1,55 @@
 {
-  "name": "phone-mirror-laptop-gui",
+  "name": "biomechasoft-desktop-gui",
   "version": "1.0.0",
   "private": true,
-  "description": "Local QR-code pairing server and live screen mirror GUI for the Phone Mirror Expo companion app.",
-  "main": "server.js",
+  "author": "IRISHREX",
+  "description": "Biomechasoft view-only screen & audio sharing desktop app (Local Wi-Fi, Online Relay, Phone→GUI and GUI→GUI).",
+  "main": "electron-main.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "desktop": "electron .",
+    "dist:msi": "electron-builder --win msi"
   },
   "dependencies": {
     "express": "^5.1.0",
     "qrcode": "^1.5.4",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.biomechasoft.desktop",
+    "productName": "Biomechasoft",
+    "artifactName": "Biomechasoft-Setup-${version}.${ext}",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron-main.js",
+      "preload.js",
+      "server.js",
+      "public/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "msi",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "msi": {
+      "oneClick": false,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Biomechasoft"
+    }
   }
 }

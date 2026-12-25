@@ -1,41 +1,46 @@
 {
   "expo": {
-    "name": "Phone Mirror",
-    "slug": "phone-mirror",
+    "name": "Biomechasoft",
+    "slug": "biomechasoft",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "splash": {
-      "backgroundColor": "#0b0f17"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#07080a"
     },
     "android": {
-      "package": "com.phonemirror.app",
+      "package": "com.biomechasoft.app",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.INTERNET",
+        "android.permission.RECORD_AUDIO",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
         "android.permission.POST_NOTIFICATIONS",
-        "android.permission.WAKE_LOCK",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.WAKE_LOCK"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#0b0f17"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#07080a"
       }
     },
     "plugins": [
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Phone Mirror to scan the pairing QR code from your laptop."
+          "cameraPermission": "Allow Biomechasoft to scan pairing QR codes."
         }
       ],
       "./plugins/withScreenMirror"
     ],
     "extra": {
       "eas": {
-        "projectId": "27cadbea-b1fb-44b8-9e4e-3b9d1512ee09"
+        "projectId": "2ba9ac26-2ccd-4f85-8eb4-a1a9399fcf06"
       }
-    }
+    },
+    "owner": "irishh"
   }
 }

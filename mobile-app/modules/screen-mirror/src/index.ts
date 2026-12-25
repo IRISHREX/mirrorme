@@ -9,14 +9,18 @@ export type MirrorStatus =
   | 'stopped'
   | 'error';
 
+export type AudioMode = 'phone' | 'laptop' | 'both';
+
 export interface StartMirrorOptions {
-  host: string;
-  port: number;
-  token: string;
+  host?: string;
+  port?: number;
+  token?: string;
+  wsUrl?: string;
   deviceName?: string;
   fps?: number;
   quality?: number;
   maxWidth?: number;
+  audioMode?: AudioMode;
 }
 
 export interface MirrorStatusEvent {
@@ -30,6 +34,7 @@ interface NativeScreenMirrorModule {
   pauseMirroring(): Promise<void>;
   resumeMirroring(): Promise<void>;
   updateConfig(fps: number, quality: number, maxWidth: number): Promise<void>;
+  setAudioMode(mode: AudioMode): Promise<void>;
   isMirroring(): boolean;
 }
 
@@ -48,13 +53,14 @@ export function addStatusListener(listener: (event: MirrorStatusEvent) => void) 
 const ScreenMirror: NativeScreenMirrorModule = NativeModule ?? {
   async startMirroring() {
     throw new Error(
-      'Native ScreenMirror module is unavailable. Please run an EAS Android APK build (not Expo Go).'
+      'Native ScreenMirror module is unavailable. Please install the Biomechasoft EAS APK build.'
     );
   },
   async stopMirroring() {},
   async pauseMirroring() {},
   async resumeMirroring() {},
   async updateConfig() {},
+  async setAudioMode() {},
   isMirroring() {
     return false;
   },
