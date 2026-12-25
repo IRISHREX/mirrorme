@@ -77,6 +77,12 @@
               <h2>Stream Settings</h2>
             </div>
 
+            <div class="preset-row">
+              <button id="presetFastBtn" class="btn btn-secondary btn-xs" type="button">Fast</button>
+              <button id="presetBalancedBtn" class="btn btn-secondary btn-xs" type="button">Balanced</button>
+              <button id="presetSafeHdBtn" class="btn btn-secondary btn-xs" type="button">Safe HD</button>
+            </div>
+
             <div class="field">
               <div class="field-row">
                 <label for="fpsRange">Target FPS</label>
@@ -104,6 +110,10 @@
             <button id="applyConfigBtn" class="btn btn-primary btn-full btn-sm" disabled>
               Apply to Phone
             </button>
+
+            <p class="audio-note">
+              Audio note: the current Android app streams video only (no sound). Use your phone speakers/Bluetooth until audio capture is added to the app.
+            </p>
           </section>
         </aside>
 
@@ -115,9 +125,17 @@
               <span class="stat-chip" id="resChip">— × —</span>
               <span class="stat-chip" id="fpsChip">0 fps</span>
               <span class="stat-chip" id="bwChip">0 KB/s</span>
+              <span class="stat-chip stat-crop hidden" id="cropChip">Landscape Crop Active</span>
             </div>
 
             <div class="actions">
+              <button
+                id="viewModeBtn"
+                class="btn btn-secondary btn-sm"
+                title="Automatically crop black letterboxing bars when playing landscape video"
+              >
+                Auto Crop: ON
+              </button>
               <button id="pauseBtn" class="btn btn-secondary btn-sm" disabled>Pause</button>
               <button id="rotateBtn" class="btn btn-secondary btn-sm" disabled>Rotate 90°</button>
               <button id="shotBtn" class="btn btn-secondary btn-sm" disabled>Screenshot</button>
@@ -136,7 +154,21 @@
             </div>
 
             <div class="screen-wrap hidden" id="screenWrap">
-              <img id="mirrorFrame" alt="Live phone screen mirror" />
+              <canvas id="mirrorCanvas" aria-label="Live phone screen mirror"></canvas>
+            </div>
+
+            <!-- Disconnect / Retry Overlay (keeps last frame visible underneath) -->
+            <div class="reconnect-overlay hidden" id="reconnectOverlay" role="alert">
+              <div class="reconnect-card">
+                <h3 id="reconnectTitle">Connection lost</h3>
+                <p id="reconnectReason">
+                  The connection dropped unexpectedly. Waiting for your phone to reconnect…
+                </p>
+                <div class="reconnect-actions">
+                  <button id="retryBtn" class="btn btn-primary btn-sm">Retry Connection</button>
+                  <button id="safeModeBtn" class="btn btn-secondary btn-sm">Use Safe Mode (720p)</button>
+                </div>
+              </div>
             </div>
           </div>
         </section>

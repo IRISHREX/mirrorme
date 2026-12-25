@@ -33,14 +33,10 @@ function isPrivateIPv4(rawIp) {
   const ip = normalizeIp(rawIp);
   const num = ipv4ToInt(ip);
   if (num === null) return false;
-  // 10.0.0.0/8
-  if ((num & 0xff000000) >>> 0 === 0x0a000000) return true;
-  // 172.16.0.0/12
-  if ((num & 0xfff00000) >>> 0 === 0xac100000) return true;
-  // 192.168.0.0/16
-  if ((num & 0xffff0000) >>> 0 === 0xc0a80000) return true;
-  // 127.0.0.0/8 loopback
-  if ((num & 0xff000000) >>> 0 === 0x7f000000) return true;
+  if ((num & 0xff000000) >>> 0 === 0x0a000000) return true; // 10.0.0.0/8
+  if ((num & 0xfff00000) >>> 0 === 0xac100000) return true; // 172.16.0.0/12
+  if ((num & 0xffff0000) >>> 0 === 0xc0a80000) return true; // 192.168.0.0/16
+  if ((num & 0xff000000) >>> 0 === 0x7f000000) return true; // 127.0.0.0/8
   return false;
 }
 
@@ -74,7 +70,6 @@ function getLocalIPv4Interfaces() {
 }
 
 function generateToken() {
-  // Cryptographically strong 128-bit pairing token per session
   return crypto.randomBytes(16).toString('hex');
 }
 
@@ -101,6 +96,10 @@ function createMirrorServer(options = {}) {
   let phoneInfo = null;
   let phoneState = 'idle';
   let phoneStateMessage = '';
+  let lastDisconnectReason = '';
+  let lastDisconnectUnexpected = false;
+  let stoppedByUser = false;
+  let lastAppliedConfig = null;
   const viewerSockets = new Set();
 
   function getActiveInterface() {
@@ -144,7 +143,8 @@ function createMirrorServer(options = {}) {
 
   function broadcastBinaryToViewers(buffer) {
     for (const client of viewerSockets) {
-      if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 2 * 1024 * 1024) {
+      // Allow higher burst headroom for 1080p HD frames without dropping socket
+      if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 4 * 1024 * 1024) {
         client.send(buffer, { binary: true });
       }
     }
@@ -153,7 +153,6 @@ function createMirrorServer(options = {}) {
   const app = express();
   app.disable('x-powered-by');
 
-  // Security headers on every response
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -165,8 +164,7 @@ function createMirrorServer(options = {}) {
     next();
   });
 
-  // Strict security gate: ONLY this laptop (loopback) can access the GUI and pairing API!
-  // Other laptops/devices on the same Wi-Fi CANNOT view the QR code, token, or screen mirror.
+  // STRICT loopback-only access for GUI & pairing API
   app.use((req, res, next) => {
     if (!isLoopbackIp(req.socket.remoteAddress)) {
       res.status(403).type('text/plain').send('Forbidden: Phone Mirror GUI is restricted to this laptop only.');
@@ -206,6 +204,8 @@ function createMirrorServer(options = {}) {
         phoneInfo,
         phoneState,
         phoneStateMessage,
+        lastDisconnectReason,
+        lastDisconnectUnexpected,
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -222,6 +222,7 @@ function createMirrorServer(options = {}) {
   });
 
   app.post('/api/session/regenerate', (_req, res) => {
+    stoppedByUser = true;
     if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
       try {
         phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
@@ -233,28 +234,68 @@ function createMirrorServer(options = {}) {
     phoneInfo = null;
     phoneState = 'idle';
     phoneStateMessage = '';
+    lastDisconnectReason = '';
+    lastDisconnectUnexpected = false;
+    lastAppliedConfig = null;
     broadcastToViewers({ type: 'session-updated', token: sessionToken });
     res.json({ ok: true, token: sessionToken });
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 16 * 1024 * 1024 });
+  // Disable perMessageDeflate for binary JPEG frames: huge CPU & latency win in HD mode
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 32 * 1024 * 1024,
+    perMessageDeflate: false,
+  });
+
+  // Gentle heartbeat: tolerates temporary Wi-Fi stalls during HD frame bursts
+  const heartbeatInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      if (typeof client._missedPongs !== 'number') client._missedPongs = 0;
+      if (client._missedPongs >= 3) {
+        console.warn('[WS heartbeat] Terminating unresponsive socket after 3 missed pongs');
+        try {
+          client.terminate();
+        } catch {}
+        continue;
+      }
+      client._missedPongs += 1;
+      try {
+        client.ping();
+      } catch {}
+    }
+  }, 10000);
+  heartbeatInterval.unref();
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
+  });
 
   wss.on('connection', (ws, req) => {
+    ws._missedPongs = 0;
+    ws.on('pong', () => {
+      ws._missedPongs = 0;
+    });
+    // Disable Nagle's algorithm for lower frame latency
+    try {
+      req.socket?.setNoDelay?.(true);
+    } catch {}
+
     const remoteIp = req.socket.remoteAddress || '';
     const url = new URL(req.url, `http://127.0.0.1:${activePort}`);
     const role = url.searchParams.get('role') || 'viewer';
     const token = url.searchParams.get('token') || '';
 
     if (role === 'phone') {
-      // 1. Strict same-Wi-Fi / private subnet enforcement
       if (!isAllowedPhoneIp(remoteIp)) {
         console.warn(`[Blocked phone connection outside local Wi-Fi subnet] ${normalizeIp(remoteIp)}`);
         ws.close(4003, 'Blocked: Only devices on the same local Wi-Fi network are allowed.');
         return;
       }
 
-      // 2. Cryptographic session token check (timing-safe comparison)
       const expected = Buffer.from(sessionToken, 'utf8');
       const provided = Buffer.from(token, 'utf8');
       const tokenOk = expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
@@ -268,6 +309,9 @@ function createMirrorServer(options = {}) {
         phoneSocket.close(1000, 'Replaced by new connection');
       }
 
+      stoppedByUser = false;
+      lastDisconnectReason = '';
+      lastDisconnectUnexpected = false;
       phoneSocket = ws;
       phoneInfo = {
         device: url.searchParams.get('device') || 'Android Phone',
@@ -281,11 +325,20 @@ function createMirrorServer(options = {}) {
       broadcastToViewers({
         type: 'phone-connected',
         device: phoneInfo.device,
+        ip: phoneInfo.ip,
         state: phoneState,
         message: phoneStateMessage,
       });
 
+      // Re-apply last safe config if the user clicked Safe Mode before reconnecting
+      if (lastAppliedConfig) {
+        try {
+          ws.send(JSON.stringify({ type: 'control', action: 'config', ...lastAppliedConfig }));
+        } catch {}
+      }
+
       ws.on('message', (data, isBinary) => {
+        ws._missedPongs = 0; // Active incoming frames also prove the socket is alive
         if (isBinary) {
           broadcastBinaryToViewers(data);
           return;
@@ -313,6 +366,7 @@ function createMirrorServer(options = {}) {
             broadcastToViewers({
               type: 'phone-connected',
               device: phoneInfo.device,
+              ip: phoneInfo.ip,
               width: phoneInfo.width,
               height: phoneInfo.height,
               state: phoneState,
@@ -323,24 +377,43 @@ function createMirrorServer(options = {}) {
         }
       });
 
-      ws.on('close', () => {
+      ws.on('close', (code, reasonBuf) => {
         if (phoneSocket === ws) {
-          console.log('[Phone disconnected]');
+          const reasonText = reasonBuf ? reasonBuf.toString() : '';
+          const unexpected = !stoppedByUser && code !== 1000;
+          lastDisconnectUnexpected = unexpected;
+          lastDisconnectReason =
+            reasonText ||
+            (code === 1006
+              ? 'Connection dropped (likely Wi-Fi spike in HD mode)'
+              : code === 1000
+              ? 'Stopped normally'
+              : `Disconnected (code ${code})`);
+
+          console.log(`[Phone disconnected] code=${code} reason="${lastDisconnectReason}" unexpected=${unexpected}`);
           phoneSocket = null;
-          phoneInfo = null;
-          phoneState = 'idle';
-          phoneStateMessage = '';
-          broadcastToViewers({ type: 'phone-disconnected' });
+          phoneState = unexpected ? 'error' : 'idle';
+          phoneStateMessage = lastDisconnectReason;
+          broadcastToViewers({
+            type: 'phone-disconnected',
+            code,
+            reason: lastDisconnectReason,
+            unexpected,
+            device: phoneInfo?.device || 'Android Phone',
+          });
+          stoppedByUser = false;
         }
       });
 
       ws.on('error', (err) => {
         console.error('[Phone WS error]', err.message);
+        lastDisconnectReason = err.message;
+        lastDisconnectUnexpected = true;
       });
       return;
     }
 
-    // Viewer WebSocket: STRICT loopback-only! Other laptops on the same Wi-Fi cannot connect.
+    // Viewer WebSocket: STRICT loopback-only
     if (!isLoopbackIp(remoteIp)) {
       console.warn(`[Blocked remote viewer attempt] ${normalizeIp(remoteIp)}`);
       ws.close(4003, 'Forbidden: Viewer GUI is restricted to this laptop only.');
@@ -353,8 +426,11 @@ function createMirrorServer(options = {}) {
         type: 'init',
         phoneConnected: Boolean(phoneSocket && phoneSocket.readyState === WebSocket.OPEN),
         device: phoneInfo?.device || null,
+        ip: phoneInfo?.ip || null,
         state: phoneState,
         message: phoneStateMessage,
+        lastDisconnectReason,
+        lastDisconnectUnexpected,
       })
     );
 
@@ -362,8 +438,20 @@ function createMirrorServer(options = {}) {
       if (isBinary) return;
       try {
         const msg = JSON.parse(data.toString());
-        if (msg.type === 'control' && phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
-          phoneSocket.send(JSON.stringify(msg));
+        if (msg.type === 'control') {
+          if (msg.action === 'stop') {
+            stoppedByUser = true;
+          }
+          if (msg.action === 'config') {
+            lastAppliedConfig = {
+              fps: Number(msg.fps) || 15,
+              quality: Number(msg.quality) || 65,
+              maxWidth: Number(msg.maxWidth) || 720,
+            };
+          }
+          if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
+            phoneSocket.send(JSON.stringify(msg));
+          }
         }
       } catch {
         // Ignore malformed JSON
@@ -401,7 +489,9 @@ function createMirrorServer(options = {}) {
   }
 
   function stop() {
+    clearInterval(heartbeatInterval);
     return new Promise((resolve) => {
+      stoppedByUser = true;
       if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
         try {
           phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
@@ -419,7 +509,6 @@ function createMirrorServer(options = {}) {
       wss.close(() => {
         server.close(() => resolve());
       });
-      // Safety timeout in case keep-alive sockets linger
       setTimeout(() => resolve(), 1000).unref();
     });
   }
