@@ -4,9 +4,12 @@
     "slug": "biomechasoft",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "splash": {
-      "backgroundColor": "#070a12"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#07080a"
     },
     "android": {
       "package": "com.biomechasoft.app",
@@ -20,7 +23,8 @@
         "android.permission.WAKE_LOCK"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#070a12"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#07080a"
       }
     },
     "plugins": [

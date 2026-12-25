@@ -3,133 +3,78 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Biomechasoft — Screen & Audio Sharing</title>
+    <title>Biomechasoft</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <div class="app-shell">
+      <!-- Minimal Top Bar -->
       <header class="topbar">
         <div class="brand">
-          <div class="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
-              <line x1="10" y1="18" x2="14" y2="18"></line>
-            </svg>
-          </div>
-          <div>
-            <h1>Biomechasoft</h1>
-            <p class="subtitle">View-only Screen & Audio Sharing</p>
-          </div>
-        </div>
-
-        <div class="topbar-center">
-          <span class="stat-chip" id="deviceChip">No device</span>
-          <span class="stat-chip" id="resChip">— × —</span>
-          <span class="stat-chip" id="fpsChip">0 fps</span>
-          <span class="stat-chip" id="bwChip">0 KB/s</span>
-          <span class="stat-chip stat-crop hidden" id="cropChip">Landscape Crop</span>
-        </div>
-
-        <div class="status-group">
-          <button
-            id="toggleSidebarBtn"
-            class="btn btn-secondary btn-sm btn-icon"
-            title="Show or hide pairing & sharing panel"
-          >
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-            </svg>
-            <span id="toggleSidebarText">Hide Panel</span>
-          </button>
-
-          <span id="modeBadge" class="security-badge" title="Active transport security mode">
-            Local Wi-Fi Only
-          </span>
-
+          <img src="logo.png" alt="Biomechasoft" class="brand-logo" />
+          <h1>Biomechasoft</h1>
           <span id="statusPill" class="status-pill status-idle">
             <span class="dot"></span>
-            <span id="statusText">Waiting…</span>
+            <span id="statusText">Ready</span>
           </span>
+        </div>
+
+        <div class="top-actions">
+          <button id="toggleSidebarBtn" class="btn btn-secondary btn-sm">
+            <span id="toggleSidebarText">Hide Connect</span>
+          </button>
+          <button id="settingsBtn" class="btn btn-secondary btn-sm btn-icon" title="Settings">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            Settings
+          </button>
         </div>
       </header>
 
       <main class="workspace" id="workspace">
-        <!-- Collapsible Left Sidebar -->
+        <!-- Simple Connect Sidebar -->
         <aside class="sidebar" id="sidebar">
-          <!-- 3-Mode Switcher -->
           <div class="mode-tabs" role="tablist">
             <button class="mode-tab active" data-tab="local" role="tab">Local Wi-Fi</button>
             <button class="mode-tab" data-tab="online" role="tab">Online</button>
             <button class="mode-tab" data-tab="share" role="tab">Share GUI</button>
           </div>
 
-          <!-- TAB 1: LOCAL WI-FI RECEIVE -->
+          <!-- Local Wi-Fi -->
           <div id="tabLocal" class="tab-pane">
-            <section class="card qr-card">
+            <section class="card">
               <div class="card-header">
-                <h2>Pair Local Device</h2>
-                <div class="card-header-actions">
-                  <button id="regenBtn" class="btn btn-ghost btn-xs" title="Generate a new QR code">New QR</button>
-                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
-                </div>
+                <h2>Scan to Mirror</h2>
+                <button id="regenBtn" class="btn btn-ghost btn-xs">New QR</button>
               </div>
-
               <div class="qr-frame">
-                <img id="qrImage" alt="Local Wi-Fi Pairing QR Code" />
+                <img id="qrImage" alt="QR Code" />
               </div>
-
-              <ol class="steps">
-                <li><span class="step-num">1</span><span>Open <strong>Biomechasoft</strong> on Android (or Share GUI tab)</span></li>
-                <li><span class="step-num">2</span><span>Scan the QR above on the <strong>same Wi-Fi</strong></span></li>
-                <li><span class="step-num">3</span><span>Tap <strong>Start now / Allow</strong> to stream screen & audio</span></li>
-              </ol>
-
-              <div class="field">
-                <label for="ifaceSelect">Wi-Fi Interface</label>
-                <select id="ifaceSelect"></select>
-              </div>
-
               <div class="manual-box">
                 <div class="manual-row">
-                  <span class="manual-label">Server</span>
+                  <span class="manual-label">IP</span>
                   <code id="manualHost" class="mono-val">—</code>
                 </div>
                 <div class="manual-row">
                   <span class="manual-label">Token</span>
                   <code id="manualToken" class="mono-val token-ellipsis">—</code>
                 </div>
-                <button id="copyManualBtn" class="btn btn-secondary btn-full btn-sm">Copy Pairing JSON</button>
               </div>
             </section>
           </div>
 
-          <!-- TAB 2: ONLINE (INTERNET) RECEIVE -->
+          <!-- Online (Internet) -->
           <div id="tabOnline" class="tab-pane hidden">
             <section class="card">
               <div class="card-header">
-                <h2>Online Receive (View-Only)</h2>
-                <div class="card-header-actions">
-                  <button id="regenOnlineBtn" class="btn btn-ghost btn-xs">New ID</button>
-                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
-                </div>
+                <h2>Online Session</h2>
+                <button id="regenOnlineBtn" class="btn btn-ghost btn-xs">New ID</button>
               </div>
-
-              <div class="field">
-                <label for="relayUrlInput">Relay Server URL (wss://)</label>
-                <input
-                  id="relayUrlInput"
-                  class="text-input"
-                  type="text"
-                  placeholder="wss://your-relay.onrender.com"
-                />
-              </div>
-
               <div class="id-card">
                 <div class="id-row">
-                  <span class="id-label">Session ID</span>
+                  <span class="id-label">ID</span>
                   <code id="onlineCode" class="id-value">—</code>
                 </div>
                 <div class="id-row">
@@ -137,205 +82,184 @@
                   <code id="onlinePin" class="id-value id-pin">—</code>
                 </div>
               </div>
-
               <div class="qr-frame hidden" id="onlineQrFrame">
-                <img id="onlineQrImage" alt="Online Relay Pairing QR Code" />
+                <img id="onlineQrImage" alt="Online QR" />
               </div>
-
               <div class="btn-pair">
-                <button id="connectOnlineBtn" class="btn btn-primary btn-sm">Start Online Session</button>
+                <button id="connectOnlineBtn" class="btn btn-primary btn-sm">Start Online</button>
                 <button id="disconnectOnlineBtn" class="btn btn-secondary btn-sm" disabled>Stop</button>
               </div>
-
-              <p class="audio-note">
-                View-only internet relay (no remote control). Share the <strong>Session ID + PIN</strong> (or QR) with a Biomechasoft Android app or another Biomechasoft laptop GUI.
-              </p>
+              <p class="hint">Set Relay URL in <strong>Settings</strong>.</p>
             </section>
           </div>
 
-          <!-- TAB 3: GUI-TO-GUI SCREEN SENDER -->
+          <!-- Share This Laptop (GUI-to-GUI) -->
           <div id="tabShare" class="tab-pane hidden">
             <section class="card">
               <div class="card-header">
-                <h2>Share This Laptop Screen</h2>
-                <div class="card-header-actions">
-                  <button id="refreshSourcesBtn" class="btn btn-ghost btn-xs">Refresh</button>
-                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
-                </div>
+                <h2>Share This Screen</h2>
+                <button id="refreshSourcesBtn" class="btn btn-ghost btn-xs">Refresh</button>
               </div>
-
               <div class="field">
-                <label for="sourceSelect">Choose Screen / Window</label>
+                <label for="sourceSelect">Screen / Window</label>
                 <select id="sourceSelect"></select>
               </div>
-
               <div class="field">
-                <label for="shareModeSelect">Target Connection</label>
+                <label for="shareModeSelect">Mode</label>
                 <select id="shareModeSelect">
-                  <option value="local">Local Wi-Fi (Direct IP + Token)</option>
-                  <option value="online">Online Relay (ID + PIN)</option>
+                  <option value="local">Local Wi-Fi</option>
+                  <option value="online">Online Relay</option>
                 </select>
               </div>
-
               <div id="shareLocalFields">
                 <div class="field">
-                  <label for="targetHostInput">Receiver Laptop IP</label>
-                  <input id="targetHostInput" class="text-input" placeholder="192.168.0.105" />
+                  <input id="targetHostInput" class="text-input" placeholder="Receiver IP (e.g. 192.168.0.105)" />
                 </div>
                 <div class="field-grid">
-                  <div class="field">
-                    <label for="targetPortInput">Port</label>
-                    <input id="targetPortInput" class="text-input" value="4789" />
-                  </div>
-                  <div class="field">
-                    <label for="targetTokenInput">Token</label>
-                    <input id="targetTokenInput" class="text-input" placeholder="Paste token" />
-                  </div>
+                  <input id="targetPortInput" class="text-input" value="4789" placeholder="Port" />
+                  <input id="targetTokenInput" class="text-input" placeholder="Token" />
                 </div>
               </div>
-
               <div id="shareOnlineFields" class="hidden">
-                <div class="field">
-                  <label for="shareRelayInput">Relay Server URL</label>
-                  <input id="shareRelayInput" class="text-input" placeholder="wss://your-relay.onrender.com" />
-                </div>
                 <div class="field-grid">
-                  <div class="field">
-                    <label for="shareCodeInput">Session ID</label>
-                    <input id="shareCodeInput" class="text-input" placeholder="9-digit ID" />
-                  </div>
-                  <div class="field">
-                    <label for="sharePinInput">PIN</label>
-                    <input id="sharePinInput" class="text-input" placeholder="6-digit PIN" />
-                  </div>
+                  <input id="shareCodeInput" class="text-input" placeholder="9-digit ID" />
+                  <input id="sharePinInput" class="text-input" placeholder="6-digit PIN" />
                 </div>
               </div>
-
-              <div class="btn-pair">
+              <div class="btn-pair" style="margin-top:10px;">
                 <button id="startShareBtn" class="btn btn-primary btn-sm">Start Sharing</button>
-                <button id="stopShareBtn" class="btn btn-danger btn-sm" disabled>Stop Sharing</button>
+                <button id="stopShareBtn" class="btn btn-danger btn-sm" disabled>Stop</button>
               </div>
-
-              <p class="audio-note" id="shareStatusNote">
-                View-only GUI-to-GUI sharing: the receiver can see your screen and cannot control your mouse or keyboard.
-              </p>
+              <p class="hint" id="shareStatusNote">View-only (no remote control).</p>
             </section>
           </div>
-
-          <!-- SHARED STREAM & AUDIO SETTINGS -->
-          <section class="card controls-card">
-            <div class="card-header">
-              <h2>Stream & Audio</h2>
-            </div>
-
-            <div class="preset-row">
-              <button id="presetFastBtn" class="btn btn-secondary btn-xs" type="button">Fast</button>
-              <button id="presetBalancedBtn" class="btn btn-secondary btn-xs" type="button">Balanced</button>
-              <button id="presetSafeHdBtn" class="btn btn-secondary btn-xs" type="button">Safe HD</button>
-            </div>
-
-            <div class="field">
-              <div class="field-row">
-                <label for="fpsRange">Target FPS</label>
-                <span id="fpsVal" class="value-badge">15 fps</span>
-              </div>
-              <input id="fpsRange" type="range" min="5" max="30" step="1" value="15" />
-            </div>
-
-            <div class="field">
-              <div class="field-row">
-                <label for="qualityRange">JPEG Quality</label>
-                <span id="qualityVal" class="value-badge">65%</span>
-              </div>
-              <input id="qualityRange" type="range" min="25" max="90" step="5" value="65" />
-            </div>
-
-            <div class="field">
-              <div class="field-row">
-                <label for="widthRange">Max Width</label>
-                <span id="widthVal" class="value-badge">720 px</span>
-              </div>
-              <input id="widthRange" type="range" min="360" max="1080" step="120" value="720" />
-            </div>
-
-            <div class="field">
-              <div class="field-row">
-                <label for="audioRouteSelect">Phone Audio Route</label>
-                <span id="volumeVal" class="value-badge">100%</span>
-              </div>
-              <select id="audioRouteSelect">
-                <option value="both">Both (Phone + Laptop)</option>
-                <option value="laptop">Laptop Only</option>
-                <option value="phone">Phone Only (Mute Laptop)</option>
-              </select>
-              <input id="volumeRange" type="range" min="0" max="100" step="5" value="100" />
-            </div>
-
-            <button id="applyConfigBtn" class="btn btn-primary btn-full btn-sm" disabled>
-              Apply to Sender
-            </button>
-          </section>
         </aside>
 
-        <!-- Main Live Mirror Stage -->
-        <section class="stage-panel" id="stagePanel">
+        <!-- Clean Mirror Stage -->
+        <section class="stage-panel">
           <div class="stage" id="stage">
             <div class="empty-state" id="emptyState">
-              <div class="empty-badge">
-                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6">
-                  <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
-                  <line x1="10" y1="18" x2="14" y2="18"></line>
-                </svg>
-              </div>
-              <h3 id="emptyTitle">Biomechasoft Ready</h3>
-              <p id="emptyDesc">
-                Choose <strong>Local Wi-Fi</strong>, <strong>Online</strong>, or <strong>Share GUI</strong> in the left panel to begin view-only screen & audio sharing.
-              </p>
+              <h3 id="emptyTitle">Ready to view</h3>
+              <p id="emptyDesc">Scan the QR code from <strong>Biomechasoft</strong> on your phone to mirror screen & audio.</p>
             </div>
 
             <div class="screen-wrap hidden" id="screenWrap">
               <canvas id="mirrorCanvas" aria-label="Live screen mirror"></canvas>
             </div>
 
-            <!-- Disconnect / Retry Overlay -->
+            <!-- Reconnect Overlay -->
             <div class="reconnect-overlay hidden" id="reconnectOverlay" role="alert">
               <div class="reconnect-card">
                 <h3 id="reconnectTitle">Connection lost</h3>
-                <p id="reconnectReason">
-                  The connection dropped unexpectedly. Waiting for sender to reconnect…
-                </p>
+                <p id="reconnectReason">Waiting for sender to reconnect…</p>
                 <div class="reconnect-actions">
-                  <button id="retryBtn" class="btn btn-primary btn-sm">Retry Connection</button>
+                  <button id="retryBtn" class="btn btn-primary btn-sm">Retry</button>
                   <button id="safeModeBtn" class="btn btn-secondary btn-sm">Safe Mode (720p)</button>
                 </div>
               </div>
             </div>
 
-            <!-- Floating Control Dock -->
-            <div class="dock" id="dock" role="toolbar" aria-label="Mirror controls">
-              <button id="viewModeBtn" class="dock-btn active" title="Auto-crop black bars in landscape video">
-                Auto Crop: ON
-              </button>
+            <!-- Simple Floating Bottom Dock -->
+            <div class="dock" role="toolbar" aria-label="Controls">
+              <button id="rotateBtn" class="dock-btn" disabled title="Rotate 90°">Rotate</button>
+              <button id="landscapeBtn" class="dock-btn" disabled title="Toggle Landscape / Portrait">Landscape</button>
               <span class="dock-sep"></span>
-              <button id="rotateBtn" class="dock-btn" disabled>Rotate 90°</button>
-              <button id="landscapeBtn" class="dock-btn" disabled>Landscape</button>
+              <button id="zoomOutBtn" class="dock-btn" disabled title="Zoom Out">−</button>
+              <span id="zoomVal" class="zoom-label">100%</span>
+              <button id="zoomInBtn" class="dock-btn" disabled title="Zoom In">+</button>
               <span class="dock-sep"></span>
-              <button id="muteBtn" class="dock-btn" title="Mute or unmute incoming audio">
-                Audio: ON
-              </button>
-              <button id="pauseBtn" class="dock-btn" disabled>Pause</button>
-              <button id="shotBtn" class="dock-btn" disabled>Screenshot</button>
+              <button id="muteBtn" class="dock-btn active" title="Toggle Audio">Audio: ON</button>
+              <button id="shotBtn" class="dock-btn" disabled>Shot</button>
               <button id="recordBtn" class="dock-btn" disabled>
                 <span class="rec-dot"></span>
                 <span id="recordText">Record</span>
               </button>
-              <button id="fullscreenBtn" class="dock-btn" disabled>Fullscreen</button>
+              <button id="fullscreenBtn" class="dock-btn" disabled>Full</button>
               <span class="dock-sep"></span>
               <button id="stopBtn" class="dock-btn dock-danger" disabled>Stop</button>
             </div>
           </div>
         </section>
       </main>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Settings">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Settings</h2>
+          <button id="closeSettingsBtn" class="btn btn-ghost btn-xs icon-only">✕</button>
+        </div>
+
+        <div class="modal-body">
+          <div class="stats-row">
+            <span class="stat-chip" id="deviceChip">No device</span>
+            <span class="stat-chip" id="resChip">— × —</span>
+            <span class="stat-chip" id="fpsChip">0 fps</span>
+            <span class="stat-chip" id="bwChip">0 KB/s</span>
+          </div>
+
+          <div class="section-title">Stream Quality</div>
+          <div class="preset-row">
+            <button id="presetFastBtn" class="btn btn-secondary btn-xs" type="button">Fast</button>
+            <button id="presetBalancedBtn" class="btn btn-secondary btn-xs" type="button">Balanced</button>
+            <button id="presetSafeHdBtn" class="btn btn-secondary btn-xs" type="button">Safe HD</button>
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="fpsRange">Target FPS</label>
+              <span id="fpsVal" class="value-badge">15 fps</span>
+            </div>
+            <input id="fpsRange" type="range" min="5" max="30" step="1" value="15" />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="qualityRange">JPEG Quality</label>
+              <span id="qualityVal" class="value-badge">65%</span>
+            </div>
+            <input id="qualityRange" type="range" min="25" max="90" step="5" value="65" />
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="widthRange">Max Width</label>
+              <span id="widthVal" class="value-badge">720 px</span>
+            </div>
+            <input id="widthRange" type="range" min="360" max="1080" step="120" value="720" />
+          </div>
+
+          <div class="section-title">Audio</div>
+          <div class="field">
+            <div class="field-row">
+              <label for="audioRouteSelect">Phone Audio Output</label>
+              <span id="volumeVal" class="value-badge">100%</span>
+            </div>
+            <select id="audioRouteSelect">
+              <option value="both">Both (Phone + Laptop)</option>
+              <option value="laptop">Laptop Only</option>
+              <option value="phone">Phone Only</option>
+            </select>
+            <input id="volumeRange" type="range" min="0" max="100" step="5" value="100" />
+          </div>
+
+          <div class="section-title">Network</div>
+          <div class="field">
+            <label for="ifaceSelect">Local Wi-Fi Interface</label>
+            <select id="ifaceSelect"></select>
+          </div>
+          <div class="field">
+            <label for="relayUrlInput">Online Relay Server URL</label>
+            <input id="relayUrlInput" class="text-input" placeholder="wss://your-relay.onrender.com" />
+          </div>
+
+          <div class="btn-pair">
+            <button id="applyConfigBtn" class="btn btn-primary btn-sm" disabled>Apply to Sender</button>
+            <button id="copyManualBtn" class="btn btn-secondary btn-sm">Copy Pairing JSON</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>

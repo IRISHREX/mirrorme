@@ -50,7 +50,8 @@ async function createWindow() {
     height: 820,
     minWidth: 960,
     minHeight: 640,
-    title: 'Biomechasoft — Screen & Audio Sharing',
+    title: 'Biomechasoft',
+    icon: path.join(__dirname, 'build', 'icon.ico'),
     backgroundColor: '#070a12',
     autoHideMenuBar: true,
     webPreferences: {
