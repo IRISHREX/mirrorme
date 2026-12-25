@@ -157,9 +157,10 @@ function createMirrorServer(options = {}) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // Allow wss:/ws: connections to configured relay servers & LAN senders in Online / GUI-to-GUI modes
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws://localhost:* ws://127.0.0.1:*"
+      "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: wss: http://127.0.0.1:* http://localhost:*"
     );
     next();
   });
@@ -207,6 +208,26 @@ function createMirrorServer(options = {}) {
         lastDisconnectReason,
         lastDisconnectUnexpected,
       });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Generate QR code data URL for Online Relay pairing (purely local, no external calls)
+  app.post('/api/qr', async (req, res) => {
+    try {
+      const { text } = req.body || {};
+      if (typeof text !== 'string' || text.length === 0 || text.length > 2048) {
+        res.status(400).json({ error: 'Invalid QR text' });
+        return;
+      }
+      const qrDataUrl = await QRCode.toDataURL(text, {
+        width: 300,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      res.json({ qrDataUrl });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

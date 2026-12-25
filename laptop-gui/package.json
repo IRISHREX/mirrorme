@@ -1,9 +1,9 @@
 {
-  "name": "phone-mirror-laptop-gui",
+  "name": "biomechasoft-desktop-gui",
   "version": "1.0.0",
   "private": true,
   "author": "IRISHREX",
-  "description": "Local Wi-Fi-only QR-code pairing server and desktop mirror GUI for the Phone Mirror Expo companion app.",
+  "description": "Biomechasoft view-only screen & audio sharing desktop app (Local Wi-Fi, Online Relay, Phone→GUI and GUI→GUI).",
   "main": "electron-main.js",
   "scripts": {
     "start": "node server.js",
@@ -20,14 +20,15 @@
     "electron-builder": "^26.0.12"
   },
   "build": {
-    "appId": "com.phonemirror.desktop",
-    "productName": "Phone Mirror",
-    "artifactName": "PhoneMirror-Setup-${version}.${ext}",
+    "appId": "com.biomechasoft.desktop",
+    "productName": "Biomechasoft",
+    "artifactName": "Biomechasoft-Setup-${version}.${ext}",
     "directories": {
       "output": "dist"
     },
     "files": [
       "electron-main.js",
+      "preload.js",
       "server.js",
       "public/**/*",
       "package.json"
@@ -48,7 +49,7 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Phone Mirror"
+      "shortcutName": "Biomechasoft"
     }
   }
 }

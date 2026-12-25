@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Phone Mirror — Laptop GUI</title>
+    <title>Biomechasoft — Screen & Audio Sharing</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -17,8 +17,8 @@
             </svg>
           </div>
           <div>
-            <h1>Phone Mirror</h1>
-            <p class="subtitle">Local Wi-Fi screen mirroring</p>
+            <h1>Biomechasoft</h1>
+            <p class="subtitle">View-only Screen & Audio Sharing</p>
           </div>
         </div>
 
@@ -34,7 +34,7 @@
           <button
             id="toggleSidebarBtn"
             class="btn btn-secondary btn-sm btn-icon"
-            title="Show or hide QR pairing & settings panel"
+            title="Show or hide pairing & sharing panel"
           >
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3" y="3" width="7" height="7" rx="1"></rect>
@@ -45,17 +45,13 @@
             <span id="toggleSidebarText">Hide Panel</span>
           </button>
 
-          <span class="security-badge" title="GUI is restricted to this laptop only. Phone must be on the exact same Wi-Fi subnet.">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2">
-              <rect x="5" y="11" width="14" height="10" rx="2"></rect>
-              <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-            </svg>
+          <span id="modeBadge" class="security-badge" title="Active transport security mode">
             Local Wi-Fi Only
           </span>
 
           <span id="statusPill" class="status-pill status-idle">
             <span class="dot"></span>
-            <span id="statusText">Waiting for phone…</span>
+            <span id="statusText">Waiting…</span>
           </span>
         </div>
       </header>
@@ -63,50 +59,173 @@
       <main class="workspace" id="workspace">
         <!-- Collapsible Left Sidebar -->
         <aside class="sidebar" id="sidebar">
-          <section class="card qr-card">
-            <div class="card-header">
-              <h2>Pair Phone</h2>
-              <div class="card-header-actions">
-                <button id="regenBtn" class="btn btn-ghost btn-xs" title="Generate a new QR code & disconnect">
-                  New QR
-                </button>
-                <button id="closeSidebarBtn" class="btn btn-ghost btn-xs icon-only" title="Close panel">
-                  ✕
-                </button>
+          <!-- 3-Mode Switcher -->
+          <div class="mode-tabs" role="tablist">
+            <button class="mode-tab active" data-tab="local" role="tab">Local Wi-Fi</button>
+            <button class="mode-tab" data-tab="online" role="tab">Online</button>
+            <button class="mode-tab" data-tab="share" role="tab">Share GUI</button>
+          </div>
+
+          <!-- TAB 1: LOCAL WI-FI RECEIVE -->
+          <div id="tabLocal" class="tab-pane">
+            <section class="card qr-card">
+              <div class="card-header">
+                <h2>Pair Local Device</h2>
+                <div class="card-header-actions">
+                  <button id="regenBtn" class="btn btn-ghost btn-xs" title="Generate a new QR code">New QR</button>
+                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
+                </div>
               </div>
-            </div>
 
-            <div class="qr-frame">
-              <img id="qrImage" alt="QR Code for phone pairing" />
-            </div>
-
-            <ol class="steps">
-              <li><span class="step-num">1</span><span>Open <strong>Phone Mirror</strong> on your Android phone</span></li>
-              <li><span class="step-num">2</span><span>Tap <strong>Scan QR Code</strong> and point at the QR above</span></li>
-              <li><span class="step-num">3</span><span>Tap <strong>Start now / Allow</strong> on your phone</span></li>
-            </ol>
-
-            <div class="field">
-              <label for="ifaceSelect">Wi-Fi Interface</label>
-              <select id="ifaceSelect"></select>
-            </div>
-
-            <div class="manual-box">
-              <div class="manual-row">
-                <span class="manual-label">Server</span>
-                <code id="manualHost" class="mono-val">—</code>
+              <div class="qr-frame">
+                <img id="qrImage" alt="Local Wi-Fi Pairing QR Code" />
               </div>
-              <div class="manual-row">
-                <span class="manual-label">Token</span>
-                <code id="manualToken" class="mono-val token-ellipsis">—</code>
-              </div>
-              <button id="copyManualBtn" class="btn btn-secondary btn-full btn-sm">Copy Pairing JSON</button>
-            </div>
-          </section>
 
+              <ol class="steps">
+                <li><span class="step-num">1</span><span>Open <strong>Biomechasoft</strong> on Android (or Share GUI tab)</span></li>
+                <li><span class="step-num">2</span><span>Scan the QR above on the <strong>same Wi-Fi</strong></span></li>
+                <li><span class="step-num">3</span><span>Tap <strong>Start now / Allow</strong> to stream screen & audio</span></li>
+              </ol>
+
+              <div class="field">
+                <label for="ifaceSelect">Wi-Fi Interface</label>
+                <select id="ifaceSelect"></select>
+              </div>
+
+              <div class="manual-box">
+                <div class="manual-row">
+                  <span class="manual-label">Server</span>
+                  <code id="manualHost" class="mono-val">—</code>
+                </div>
+                <div class="manual-row">
+                  <span class="manual-label">Token</span>
+                  <code id="manualToken" class="mono-val token-ellipsis">—</code>
+                </div>
+                <button id="copyManualBtn" class="btn btn-secondary btn-full btn-sm">Copy Pairing JSON</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- TAB 2: ONLINE (INTERNET) RECEIVE -->
+          <div id="tabOnline" class="tab-pane hidden">
+            <section class="card">
+              <div class="card-header">
+                <h2>Online Receive (View-Only)</h2>
+                <div class="card-header-actions">
+                  <button id="regenOnlineBtn" class="btn btn-ghost btn-xs">New ID</button>
+                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="relayUrlInput">Relay Server URL (wss://)</label>
+                <input
+                  id="relayUrlInput"
+                  class="text-input"
+                  type="text"
+                  placeholder="wss://your-relay.onrender.com"
+                />
+              </div>
+
+              <div class="id-card">
+                <div class="id-row">
+                  <span class="id-label">Session ID</span>
+                  <code id="onlineCode" class="id-value">—</code>
+                </div>
+                <div class="id-row">
+                  <span class="id-label">PIN</span>
+                  <code id="onlinePin" class="id-value id-pin">—</code>
+                </div>
+              </div>
+
+              <div class="qr-frame hidden" id="onlineQrFrame">
+                <img id="onlineQrImage" alt="Online Relay Pairing QR Code" />
+              </div>
+
+              <div class="btn-pair">
+                <button id="connectOnlineBtn" class="btn btn-primary btn-sm">Start Online Session</button>
+                <button id="disconnectOnlineBtn" class="btn btn-secondary btn-sm" disabled>Stop</button>
+              </div>
+
+              <p class="audio-note">
+                View-only internet relay (no remote control). Share the <strong>Session ID + PIN</strong> (or QR) with a Biomechasoft Android app or another Biomechasoft laptop GUI.
+              </p>
+            </section>
+          </div>
+
+          <!-- TAB 3: GUI-TO-GUI SCREEN SENDER -->
+          <div id="tabShare" class="tab-pane hidden">
+            <section class="card">
+              <div class="card-header">
+                <h2>Share This Laptop Screen</h2>
+                <div class="card-header-actions">
+                  <button id="refreshSourcesBtn" class="btn btn-ghost btn-xs">Refresh</button>
+                  <button class="btn btn-ghost btn-xs icon-only close-sidebar-btn" title="Close panel">✕</button>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="sourceSelect">Choose Screen / Window</label>
+                <select id="sourceSelect"></select>
+              </div>
+
+              <div class="field">
+                <label for="shareModeSelect">Target Connection</label>
+                <select id="shareModeSelect">
+                  <option value="local">Local Wi-Fi (Direct IP + Token)</option>
+                  <option value="online">Online Relay (ID + PIN)</option>
+                </select>
+              </div>
+
+              <div id="shareLocalFields">
+                <div class="field">
+                  <label for="targetHostInput">Receiver Laptop IP</label>
+                  <input id="targetHostInput" class="text-input" placeholder="192.168.0.105" />
+                </div>
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="targetPortInput">Port</label>
+                    <input id="targetPortInput" class="text-input" value="4789" />
+                  </div>
+                  <div class="field">
+                    <label for="targetTokenInput">Token</label>
+                    <input id="targetTokenInput" class="text-input" placeholder="Paste token" />
+                  </div>
+                </div>
+              </div>
+
+              <div id="shareOnlineFields" class="hidden">
+                <div class="field">
+                  <label for="shareRelayInput">Relay Server URL</label>
+                  <input id="shareRelayInput" class="text-input" placeholder="wss://your-relay.onrender.com" />
+                </div>
+                <div class="field-grid">
+                  <div class="field">
+                    <label for="shareCodeInput">Session ID</label>
+                    <input id="shareCodeInput" class="text-input" placeholder="9-digit ID" />
+                  </div>
+                  <div class="field">
+                    <label for="sharePinInput">PIN</label>
+                    <input id="sharePinInput" class="text-input" placeholder="6-digit PIN" />
+                  </div>
+                </div>
+              </div>
+
+              <div class="btn-pair">
+                <button id="startShareBtn" class="btn btn-primary btn-sm">Start Sharing</button>
+                <button id="stopShareBtn" class="btn btn-danger btn-sm" disabled>Stop Sharing</button>
+              </div>
+
+              <p class="audio-note" id="shareStatusNote">
+                View-only GUI-to-GUI sharing: the receiver can see your screen and cannot control your mouse or keyboard.
+              </p>
+            </section>
+          </div>
+
+          <!-- SHARED STREAM & AUDIO SETTINGS -->
           <section class="card controls-card">
             <div class="card-header">
-              <h2>Stream Settings</h2>
+              <h2>Stream & Audio</h2>
             </div>
 
             <div class="preset-row">
@@ -139,13 +258,22 @@
               <input id="widthRange" type="range" min="360" max="1080" step="120" value="720" />
             </div>
 
-            <button id="applyConfigBtn" class="btn btn-primary btn-full btn-sm" disabled>
-              Apply to Phone
-            </button>
+            <div class="field">
+              <div class="field-row">
+                <label for="audioRouteSelect">Phone Audio Route</label>
+                <span id="volumeVal" class="value-badge">100%</span>
+              </div>
+              <select id="audioRouteSelect">
+                <option value="both">Both (Phone + Laptop)</option>
+                <option value="laptop">Laptop Only</option>
+                <option value="phone">Phone Only (Mute Laptop)</option>
+              </select>
+              <input id="volumeRange" type="range" min="0" max="100" step="5" value="100" />
+            </div>
 
-            <p class="audio-note">
-              Audio note: the current Android app streams video only (no sound). Use your phone speakers or Bluetooth audio for sound.
-            </p>
+            <button id="applyConfigBtn" class="btn btn-primary btn-full btn-sm" disabled>
+              Apply to Sender
+            </button>
           </section>
         </aside>
 
@@ -159,14 +287,14 @@
                   <line x1="10" y1="18" x2="14" y2="18"></line>
                 </svg>
               </div>
-              <h3 id="emptyTitle">Ready to mirror your phone</h3>
+              <h3 id="emptyTitle">Biomechasoft Ready</h3>
               <p id="emptyDesc">
-                Keep your laptop and Android phone on the same Wi-Fi network, then scan the QR code in the left panel.
+                Choose <strong>Local Wi-Fi</strong>, <strong>Online</strong>, or <strong>Share GUI</strong> in the left panel to begin view-only screen & audio sharing.
               </p>
             </div>
 
             <div class="screen-wrap hidden" id="screenWrap">
-              <canvas id="mirrorCanvas" aria-label="Live phone screen mirror"></canvas>
+              <canvas id="mirrorCanvas" aria-label="Live screen mirror"></canvas>
             </div>
 
             <!-- Disconnect / Retry Overlay -->
@@ -174,7 +302,7 @@
               <div class="reconnect-card">
                 <h3 id="reconnectTitle">Connection lost</h3>
                 <p id="reconnectReason">
-                  The connection dropped unexpectedly. Waiting for your phone to reconnect…
+                  The connection dropped unexpectedly. Waiting for sender to reconnect…
                 </p>
                 <div class="reconnect-actions">
                   <button id="retryBtn" class="btn btn-primary btn-sm">Retry Connection</button>
@@ -185,38 +313,25 @@
 
             <!-- Floating Control Dock -->
             <div class="dock" id="dock" role="toolbar" aria-label="Mirror controls">
-              <button
-                id="viewModeBtn"
-                class="dock-btn active"
-                title="Automatically crop black bars from letterboxed landscape videos"
-              >
+              <button id="viewModeBtn" class="dock-btn active" title="Auto-crop black bars in landscape video">
                 Auto Crop: ON
               </button>
               <span class="dock-sep"></span>
-              <button id="rotateBtn" class="dock-btn" disabled title="Rotate display 90° clockwise">
-                Rotate 90°
-              </button>
-              <button id="landscapeBtn" class="dock-btn" disabled title="Toggle landscape orientation">
-                Landscape
-              </button>
+              <button id="rotateBtn" class="dock-btn" disabled>Rotate 90°</button>
+              <button id="landscapeBtn" class="dock-btn" disabled>Landscape</button>
               <span class="dock-sep"></span>
-              <button id="pauseBtn" class="dock-btn" disabled title="Pause or resume mirroring">
-                Pause
+              <button id="muteBtn" class="dock-btn" title="Mute or unmute incoming audio">
+                Audio: ON
               </button>
-              <button id="shotBtn" class="dock-btn" disabled title="Save PNG screenshot">
-                Screenshot
-              </button>
-              <button id="recordBtn" class="dock-btn" disabled title="Record mirrored screen as WebM video">
-                <span class="rec-dot" id="recDot"></span>
+              <button id="pauseBtn" class="dock-btn" disabled>Pause</button>
+              <button id="shotBtn" class="dock-btn" disabled>Screenshot</button>
+              <button id="recordBtn" class="dock-btn" disabled>
+                <span class="rec-dot"></span>
                 <span id="recordText">Record</span>
               </button>
-              <button id="fullscreenBtn" class="dock-btn" disabled title="Toggle fullscreen">
-                Fullscreen
-              </button>
+              <button id="fullscreenBtn" class="dock-btn" disabled>Fullscreen</button>
               <span class="dock-sep"></span>
-              <button id="stopBtn" class="dock-btn dock-danger" disabled title="Stop mirroring session">
-                Stop
-              </button>
+              <button id="stopBtn" class="dock-btn dock-danger" disabled>Stop</button>
             </div>
           </div>
         </section>

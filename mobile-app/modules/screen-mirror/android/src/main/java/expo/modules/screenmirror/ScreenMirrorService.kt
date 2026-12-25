@@ -1,5 +1,7 @@
 package expo.modules.screenmirror
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,11 +10,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -23,6 +30,7 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -32,7 +40,10 @@ import okio.ByteString.Companion.toByteString
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class ScreenMirrorService : Service() {
 
@@ -45,13 +56,18 @@ class ScreenMirrorService : Service() {
     const val EXTRA_HOST = "host"
     const val EXTRA_PORT = "port"
     const val EXTRA_TOKEN = "token"
+    const val EXTRA_WS_URL = "ws_url"
     const val EXTRA_DEVICE = "device"
     const val EXTRA_FPS = "fps"
     const val EXTRA_QUALITY = "quality"
     const val EXTRA_MAX_WIDTH = "max_width"
+    const val EXTRA_AUDIO_MODE = "audio_mode"
 
-    private const val CHANNEL_ID = "phone_mirror_channel"
-    private const val NOTIF_ID = 4789
+    private const val CHANNEL_ID = "biomechasoft_mirror_channel"
+    private const val NOTIF_ID = 4791
+
+    private const val AUDIO_SAMPLE_RATE = 24000
+    private const val AUDIO_CHANNELS = 1
 
     @Volatile
     var isRunning: Boolean = false
@@ -68,11 +84,16 @@ class ScreenMirrorService : Service() {
   private var captureThread: HandlerThread? = null
   private var captureHandler: Handler? = null
 
+  private var audioRecord: AudioRecord? = null
+  private var audioThread: Thread? = null
+
   private var okHttpClient: OkHttpClient? = null
   private var webSocket: WebSocket? = null
 
   @Volatile
   private var paused: Boolean = false
+  @Volatile
+  private var audioMode: String = "both" // "phone" | "laptop" | "both"
   @Volatile
   private var targetFps: Int = 15
   @Volatile
@@ -120,38 +141,45 @@ class ScreenMirrorService : Service() {
         return START_NOT_STICKY
       }
 
-      val host = intent.getStringExtra(EXTRA_HOST) ?: return START_NOT_STICKY
+      val host = intent.getStringExtra(EXTRA_HOST) ?: ""
       val port = intent.getIntExtra(EXTRA_PORT, 4789)
-      val token = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
+      val token = intent.getStringExtra(EXTRA_TOKEN) ?: ""
+      val wsUrl = intent.getStringExtra(EXTRA_WS_URL) ?: ""
       deviceName = intent.getStringExtra(EXTRA_DEVICE) ?: Build.MODEL
       targetFps = intent.getIntExtra(EXTRA_FPS, 15).coerceIn(3, 30)
       jpegQuality = intent.getIntExtra(EXTRA_QUALITY, 65).coerceIn(20, 95)
       maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 720).coerceIn(320, 1280)
+      audioMode = intent.getStringExtra(EXTRA_AUDIO_MODE) ?: "both"
 
-      // Must enter foreground BEFORE calling getMediaProjection on Android 10+
-      val notification = buildNotification("Connecting to laptop ($host)...")
+      val targetLabel = if (wsUrl.isNotEmpty()) "online relay" else host
+      val notification = buildNotification("Connecting to $targetLabel...")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
       } else {
         startForeground(NOTIF_ID, notification)
       }
 
-      startWebSocket(host, port, token)
+      startWebSocket(host, port, token, wsUrl)
       startMediaProjection(resultCode, resultData)
     }
 
     return START_NOT_STICKY
   }
 
-  private fun startWebSocket(host: String, port: Int, token: String) {
+  private fun startWebSocket(host: String, port: Int, token: String, customWsUrl: String) {
     okHttpClient = OkHttpClient.Builder()
-      .connectTimeout(6, TimeUnit.SECONDS)
+      .connectTimeout(10, TimeUnit.SECONDS)
       .readTimeout(0, TimeUnit.MILLISECONDS)
-      .pingInterval(15, TimeUnit.SECONDS)
+      .pingInterval(10, TimeUnit.SECONDS)
       .build()
 
-    val encodedDevice = URLEncoder.encode(deviceName, "UTF-8")
-    val url = "ws://$host:$port/ws?role=phone&token=${URLEncoder.encode(token, "UTF-8")}&device=$encodedDevice"
+    val url = if (customWsUrl.isNotEmpty()) {
+      customWsUrl
+    } else {
+      val encodedDevice = URLEncoder.encode(deviceName, "UTF-8")
+      "ws://$host:$port/ws?role=phone&token=${URLEncoder.encode(token, "UTF-8")}&device=$encodedDevice"
+    }
+
     val request = Request.Builder().url(url).build()
 
     webSocket = okHttpClient?.newWebSocket(request, object : WebSocketListener() {
@@ -161,11 +189,13 @@ class ScreenMirrorService : Service() {
           put("device", deviceName)
           put("width", captureWidth)
           put("height", captureHeight)
+          put("audioMode", audioMode)
+          put("audioSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         }
         webSocket.send(hello.toString())
-        sendWsStatus("mirroring", "Mirroring live to laptop")
-        emitStatus("mirroring", "Mirroring live to laptop")
-        updateNotification("Mirroring your screen live")
+        sendWsStatus("mirroring", "Mirroring live")
+        emitStatus("mirroring", "Mirroring live")
+        updateNotification("Sharing screen live")
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
@@ -179,6 +209,10 @@ class ScreenMirrorService : Service() {
               }
               "pause" -> setPaused(true)
               "resume" -> setPaused(false)
+              "audioMode" -> {
+                val mode = json.optString("mode", audioMode)
+                setAudioMode(mode)
+              }
               "config" -> {
                 val fps = json.optInt("fps", targetFps)
                 val quality = json.optInt("quality", jpegQuality)
@@ -199,7 +233,7 @@ class ScreenMirrorService : Service() {
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
         if (isRunning) {
-          emitStatus("stopped", if (reason.isNotEmpty()) reason else "Disconnected from laptop.")
+          emitStatus("stopped", if (reason.isNotEmpty()) reason else "Disconnected.")
           stopEverything()
           stopSelf()
         }
@@ -236,10 +270,9 @@ class ScreenMirrorService : Service() {
     mediaProjection = projection
     isRunning = true
 
-    captureThread = HandlerThread("ScreenMirrorCapture").apply { start() }
+    captureThread = HandlerThread("BiomechasoftCapture").apply { start() }
     captureHandler = Handler(captureThread!!.looper)
 
-    // Android 14+ (API 34+) requires registering a callback BEFORE createVirtualDisplay
     val callback = object : MediaProjection.Callback() {
       override fun onStop() {
         emitStatus("stopped", "Screen sharing ended.")
@@ -252,6 +285,100 @@ class ScreenMirrorService : Service() {
 
     computeCaptureSize()
     setupVirtualDisplay()
+    startAudioCaptureIfAllowed()
+  }
+
+  @SuppressLint("MissingPermission")
+  private fun startAudioCaptureIfAllowed() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    val projection = mediaProjection ?: return
+
+    val hasRecordPerm =
+      ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!hasRecordPerm) {
+      sendWsStatus("mirroring", "Mirroring live (audio permission not granted)")
+      return
+    }
+
+    try {
+      val config = AudioPlaybackCaptureConfiguration.Builder(projection)
+        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+        .build()
+
+      val format = AudioFormat.Builder()
+        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+        .setSampleRate(AUDIO_SAMPLE_RATE)
+        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+        .build()
+
+      val minBuf = AudioRecord.getMinBufferSize(
+        AUDIO_SAMPLE_RATE,
+        AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT
+      ).coerceAtLeast(4096)
+
+      val record = AudioRecord.Builder()
+        .setAudioFormat(format)
+        .setBufferSizeInBytes(minBuf * 2)
+        .setAudioPlaybackCaptureConfig(config)
+        .build()
+
+      if (record.state != AudioRecord.STATE_INITIALIZED) {
+        record.release()
+        return
+      }
+
+      audioRecord = record
+      record.startRecording()
+
+      audioThread = thread(start = true, isDaemon = true, name = "BiomechasoftAudio") {
+        val pcmChunk = ByteArray(2048) // ~42ms of 24kHz mono 16-bit PCM
+        while (isRunning && audioRecord === record) {
+          val read = try {
+            record.read(pcmChunk, 0, pcmChunk.size)
+          } catch (_: Exception) {
+            break
+          }
+
+          if (read <= 0 || paused || audioMode == "phone") continue
+          val ws = webSocket ?: continue
+          if (ws.queueSize() > 512 * 1024) continue
+
+          // Header: 'A' 'U' + uint32LE sampleRate + uint8 channels
+          val packet = ByteArray(7 + read)
+          packet[0] = 0x41.toByte()
+          packet[1] = 0x55.toByte()
+          val sr = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(AUDIO_SAMPLE_RATE).array()
+          System.arraycopy(sr, 0, packet, 2, 4)
+          packet[6] = AUDIO_CHANNELS.toByte()
+          System.arraycopy(pcmChunk, 0, packet, 7, read)
+
+          try {
+            ws.send(packet.toByteString(0, packet.size))
+          } catch (_: Exception) {
+          }
+        }
+      }
+    } catch (_: Exception) {
+      // Keep video mirroring running cleanly even if audio capture fails on a specific device
+    }
+  }
+
+  private fun stopAudioCapture() {
+    val rec = audioRecord
+    audioRecord = null
+    try {
+      rec?.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      rec?.release()
+    } catch (_: Exception) {
+    }
+    audioThread = null
   }
 
   private fun setupVirtualDisplay() {
@@ -280,8 +407,7 @@ class ScreenMirrorService : Service() {
           return@setOnImageAvailableListener
         }
 
-        // Drop frames if socket buffer is backed up
-        if (ws.queueSize() > 512 * 1024) {
+        if (ws.queueSize() > 1024 * 1024) {
           return@setOnImageAvailableListener
         }
 
@@ -324,7 +450,7 @@ class ScreenMirrorService : Service() {
     }, captureHandler)
 
     virtualDisplay = mediaProjection?.createVirtualDisplay(
-      "PhoneMirrorDisplay",
+      "BiomechasoftDisplay",
       captureWidth,
       captureHeight,
       captureDpi,
@@ -338,10 +464,24 @@ class ScreenMirrorService : Service() {
   fun setPaused(shouldPause: Boolean) {
     paused = shouldPause
     val state = if (shouldPause) "paused" else "mirroring"
-    val message = if (shouldPause) "Mirroring paused" else "Mirroring live to laptop"
+    val message = if (shouldPause) "Mirroring paused" else "Mirroring live"
     sendWsStatus(state, message)
     emitStatus(state, message)
     updateNotification(message)
+  }
+
+  fun setAudioMode(mode: String) {
+    if (mode == "phone" || mode == "laptop" || mode == "both") {
+      audioMode = mode
+      try {
+        val json = JSONObject().apply {
+          put("type", "audio-mode")
+          put("mode", audioMode)
+        }
+        webSocket?.send(json.toString())
+      } catch (_: Exception) {
+      }
+    }
   }
 
   fun updateConfig(fps: Int, quality: Int, newMaxWidth: Int) {
@@ -376,6 +516,8 @@ class ScreenMirrorService : Service() {
   private fun stopEverything() {
     isRunning = false
     paused = false
+
+    stopAudioCapture()
 
     try {
       projectionCallback?.let { mediaProjection?.unregisterCallback(it) }
@@ -428,10 +570,10 @@ class ScreenMirrorService : Service() {
       val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
       val channel = NotificationChannel(
         CHANNEL_ID,
-        "Phone Mirror",
+        "Biomechasoft Mirror",
         NotificationManager.IMPORTANCE_LOW
       ).apply {
-        description = "Shows while your screen is being mirrored to your laptop"
+        description = "Shows while your screen & audio are being shared"
       }
       manager.createNotificationChannel(channel)
     }
@@ -449,7 +591,7 @@ class ScreenMirrorService : Service() {
     )
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
-      .setContentTitle("Phone Mirror")
+      .setContentTitle("Biomechasoft")
       .setContentText(text)
       .setSmallIcon(android.R.drawable.ic_menu_view)
       .setOngoing(true)
