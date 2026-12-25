@@ -796,10 +796,12 @@ setInterval(() => {
   lastStatsTick = performance.now();
 }, 1000);
 
+const DEFAULT_RELAY_URL = 'wss://biomechasoft-relay.onrender.com';
+
 (async () => {
   generateOnlineSession();
-  const savedRelay = localStorage.getItem('biomechasoft_relay_url') || '';
-  if (savedRelay) els.relayUrlInput.value = savedRelay;
+  const savedRelay = localStorage.getItem('biomechasoft_relay_url') || DEFAULT_RELAY_URL;
+  els.relayUrlInput.value = savedRelay;
   await loadSession();
   connectLocalWebSocket();
   updateControlsEnabled();

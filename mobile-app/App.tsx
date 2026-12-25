@@ -114,7 +114,7 @@ export default function App() {
   const [manualToken, setManualToken] = useState('');
 
   // Online relay inputs
-  const [relayUrl, setRelayUrl] = useState('');
+  const [relayUrl, setRelayUrl] = useState('wss://biomechasoft-relay.onrender.com');
   const [sessionCode, setSessionCode] = useState('');
   const [sessionPin, setSessionPin] = useState('');
 
