@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Phone Mirror — Laptop GUI</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+              <line x1="10" y1="18" x2="14" y2="18"></line>
+            </svg>
+          </div>
+          <div>
+            <h1>Phone Mirror</h1>
+            <p class="subtitle">Scan QR from your Android app to mirror live over Wi-Fi</p>
+          </div>
+        </div>
+
+        <div class="status-group">
+          <span id="statusPill" class="status-pill status-idle">
+            <span class="dot"></span>
+            <span id="statusText">Waiting for phone…</span>
+          </span>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <!-- Left Sidebar: QR Pairing & Controls -->
+        <aside class="sidebar">
+          <section class="card qr-card">
+            <div class="card-header">
+              <h2>Pair Phone</h2>
+              <button id="regenBtn" class="btn btn-ghost btn-sm" title="Generate a new QR code & disconnect">
+                New QR
+              </button>
+            </div>
+
+            <div class="qr-frame">
+              <img id="qrImage" alt="QR Code for phone pairing" />
+            </div>
+
+            <div class="steps">
+              <div class="step"><span class="step-num">1</span> Open the <strong>Phone Mirror</strong> app on Android</div>
+              <div class="step"><span class="step-num">2</span> Tap <strong>Scan QR Code</strong> and scan above</div>
+              <div class="step"><span class="step-num">3</span> Tap <strong>Start now / Allow</strong> on your phone</div>
+            </div>
+
+            <div class="field">
+              <label for="ifaceSelect">Network Interface (Wi-Fi IP)</label>
+              <select id="ifaceSelect"></select>
+            </div>
+
+            <div class="manual-box">
+              <div class="manual-row">
+                <span class="manual-label">Server</span>
+                <code id="manualHost">—</code>
+              </div>
+              <div class="manual-row">
+                <span class="manual-label">Token</span>
+                <code id="manualToken">—</code>
+              </div>
+              <button id="copyManualBtn" class="btn btn-secondary btn-full btn-sm">Copy Pairing JSON</button>
+            </div>
+          </section>
+
+          <section class="card controls-card">
+            <div class="card-header">
+              <h2>Stream Settings</h2>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="fpsRange">Target FPS</label>
+                <span id="fpsVal" class="value-badge">15 fps</span>
+              </div>
+              <input id="fpsRange" type="range" min="5" max="30" step="1" value="15" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="qualityRange">JPEG Quality</label>
+                <span id="qualityVal" class="value-badge">65%</span>
+              </div>
+              <input id="qualityRange" type="range" min="25" max="90" step="5" value="65" />
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="widthRange">Max Width</label>
+                <span id="widthVal" class="value-badge">720 px</span>
+              </div>
+              <input id="widthRange" type="range" min="360" max="1080" step="120" value="720" />
+            </div>
+
+            <button id="applyConfigBtn" class="btn btn-primary btn-full btn-sm" disabled>
+              Apply to Phone
+            </button>
+          </section>
+        </aside>
+
+        <!-- Right Stage: Live Mirror Viewport -->
+        <section class="stage-panel">
+          <div class="stage-toolbar">
+            <div class="stats">
+              <span class="stat-chip" id="deviceChip">No device</span>
+              <span class="stat-chip" id="resChip">— × —</span>
+              <span class="stat-chip" id="fpsChip">0 fps</span>
+              <span class="stat-chip" id="bwChip">0 KB/s</span>
+            </div>
+
+            <div class="actions">
+              <button id="pauseBtn" class="btn btn-secondary btn-sm" disabled>Pause</button>
+              <button id="rotateBtn" class="btn btn-secondary btn-sm" disabled>Rotate 90°</button>
+              <button id="shotBtn" class="btn btn-secondary btn-sm" disabled>Screenshot</button>
+              <button id="fullscreenBtn" class="btn btn-secondary btn-sm" disabled>Fullscreen</button>
+              <button id="stopBtn" class="btn btn-danger btn-sm" disabled>Stop Mirror</button>
+            </div>
+          </div>
+
+          <div class="stage" id="stage">
+            <div class="empty-state" id="emptyState">
+              <div class="empty-icon">📱</div>
+              <h3 id="emptyTitle">Ready to mirror your phone</h3>
+              <p id="emptyDesc">
+                Make sure your laptop and Android phone are on the same Wi-Fi network, then scan the QR code on the left.
+              </p>
+            </div>
+
+            <div class="screen-wrap hidden" id="screenWrap">
+              <img id="mirrorFrame" alt="Live phone screen mirror" />
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script src="app.js"></script>
+  </body>
+</html>

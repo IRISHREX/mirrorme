@@ -1,0 +1,464 @@
+package expo.modules.screenmirror
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+class ScreenMirrorService : Service() {
+
+  companion object {
+    const val ACTION_START = "expo.modules.screenmirror.ACTION_START"
+    const val ACTION_STOP = "expo.modules.screenmirror.ACTION_STOP"
+
+    const val EXTRA_RESULT_CODE = "result_code"
+    const val EXTRA_RESULT_DATA = "result_data"
+    const val EXTRA_HOST = "host"
+    const val EXTRA_PORT = "port"
+    const val EXTRA_TOKEN = "token"
+    const val EXTRA_DEVICE = "device"
+    const val EXTRA_FPS = "fps"
+    const val EXTRA_QUALITY = "quality"
+    const val EXTRA_MAX_WIDTH = "max_width"
+
+    private const val CHANNEL_ID = "phone_mirror_channel"
+    private const val NOTIF_ID = 4789
+
+    @Volatile
+    var isRunning: Boolean = false
+      private set
+
+    @Volatile
+    var instance: ScreenMirrorService? = null
+      private set
+  }
+
+  private var mediaProjection: MediaProjection? = null
+  private var virtualDisplay: VirtualDisplay? = null
+  private var imageReader: ImageReader? = null
+  private var captureThread: HandlerThread? = null
+  private var captureHandler: Handler? = null
+
+  private var okHttpClient: OkHttpClient? = null
+  private var webSocket: WebSocket? = null
+
+  @Volatile
+  private var paused: Boolean = false
+  @Volatile
+  private var targetFps: Int = 15
+  @Volatile
+  private var jpegQuality: Int = 65
+  @Volatile
+  private var maxWidth: Int = 720
+  @Volatile
+  private var lastFrameSentMs: Long = 0L
+
+  private var captureWidth: Int = 720
+  private var captureHeight: Int = 1280
+  private var captureDpi: Int = 320
+  private var deviceName: String = Build.MODEL
+  private var projectionCallback: MediaProjection.Callback? = null
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+    createNotificationChannel()
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent == null) return START_NOT_STICKY
+
+    if (intent.action == ACTION_STOP) {
+      stopEverything()
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    if (intent.action == ACTION_START) {
+      val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+      @Suppress("DEPRECATION")
+      val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+      } else {
+        intent.getParcelableExtra(EXTRA_RESULT_DATA)
+      }
+
+      if (resultCode != Activity.RESULT_OK || resultData == null) {
+        emitStatus("error", "Missing MediaProjection permission result.")
+        stopSelf()
+        return START_NOT_STICKY
+      }
+
+      val host = intent.getStringExtra(EXTRA_HOST) ?: return START_NOT_STICKY
+      val port = intent.getIntExtra(EXTRA_PORT, 4789)
+      val token = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
+      deviceName = intent.getStringExtra(EXTRA_DEVICE) ?: Build.MODEL
+      targetFps = intent.getIntExtra(EXTRA_FPS, 15).coerceIn(3, 30)
+      jpegQuality = intent.getIntExtra(EXTRA_QUALITY, 65).coerceIn(20, 95)
+      maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 720).coerceIn(320, 1280)
+
+      // Must enter foreground BEFORE calling getMediaProjection on Android 10+
+      val notification = buildNotification("Connecting to laptop ($host)...")
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+      } else {
+        startForeground(NOTIF_ID, notification)
+      }
+
+      startWebSocket(host, port, token)
+      startMediaProjection(resultCode, resultData)
+    }
+
+    return START_NOT_STICKY
+  }
+
+  private fun startWebSocket(host: String, port: Int, token: String) {
+    okHttpClient = OkHttpClient.Builder()
+      .connectTimeout(6, TimeUnit.SECONDS)
+      .readTimeout(0, TimeUnit.MILLISECONDS)
+      .pingInterval(15, TimeUnit.SECONDS)
+      .build()
+
+    val encodedDevice = URLEncoder.encode(deviceName, "UTF-8")
+    val url = "ws://$host:$port/ws?role=phone&token=${URLEncoder.encode(token, "UTF-8")}&device=$encodedDevice"
+    val request = Request.Builder().url(url).build()
+
+    webSocket = okHttpClient?.newWebSocket(request, object : WebSocketListener() {
+      override fun onOpen(webSocket: WebSocket, response: Response) {
+        val hello = JSONObject().apply {
+          put("type", "hello")
+          put("device", deviceName)
+          put("width", captureWidth)
+          put("height", captureHeight)
+        }
+        webSocket.send(hello.toString())
+        sendWsStatus("mirroring", "Mirroring live to laptop")
+        emitStatus("mirroring", "Mirroring live to laptop")
+        updateNotification("Mirroring your screen live")
+      }
+
+      override fun onMessage(webSocket: WebSocket, text: String) {
+        try {
+          val json = JSONObject(text)
+          if (json.optString("type") == "control") {
+            when (json.optString("action")) {
+              "stop" -> {
+                stopEverything()
+                stopSelf()
+              }
+              "pause" -> setPaused(true)
+              "resume" -> setPaused(false)
+              "config" -> {
+                val fps = json.optInt("fps", targetFps)
+                val quality = json.optInt("quality", jpegQuality)
+                val width = json.optInt("maxWidth", maxWidth)
+                updateConfig(fps, quality, width)
+              }
+            }
+          }
+        } catch (_: Exception) {
+        }
+      }
+
+      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        emitStatus("error", "Connection failed: ${t.message ?: "unreachable"}")
+        stopEverything()
+        stopSelf()
+      }
+
+      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        if (isRunning) {
+          emitStatus("stopped", if (reason.isNotEmpty()) reason else "Disconnected from laptop.")
+          stopEverything()
+          stopSelf()
+        }
+      }
+    })
+  }
+
+  private fun computeCaptureSize() {
+    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val metrics = DisplayMetrics()
+    @Suppress("DEPRECATION")
+    wm.defaultDisplay.getRealMetrics(metrics)
+
+    val rawW = metrics.widthPixels.coerceAtLeast(1)
+    val rawH = metrics.heightPixels.coerceAtLeast(1)
+    captureDpi = metrics.densityDpi
+
+    val scale = if (rawW > maxWidth) maxWidth.toFloat() / rawW.toFloat() else 1f
+    captureWidth = ((rawW * scale).toInt() / 2) * 2
+    captureHeight = ((rawH * scale).toInt() / 2) * 2
+    if (captureWidth < 2) captureWidth = 2
+    if (captureHeight < 2) captureHeight = 2
+  }
+
+  private fun startMediaProjection(resultCode: Int, resultData: Intent) {
+    val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    val projection = manager.getMediaProjection(resultCode, resultData)
+    if (projection == null) {
+      emitStatus("error", "Could not obtain MediaProjection.")
+      stopSelf()
+      return
+    }
+
+    mediaProjection = projection
+    isRunning = true
+
+    captureThread = HandlerThread("ScreenMirrorCapture").apply { start() }
+    captureHandler = Handler(captureThread!!.looper)
+
+    // Android 14+ (API 34+) requires registering a callback BEFORE createVirtualDisplay
+    val callback = object : MediaProjection.Callback() {
+      override fun onStop() {
+        emitStatus("stopped", "Screen sharing ended.")
+        stopEverything()
+        stopSelf()
+      }
+    }
+    projectionCallback = callback
+    projection.registerCallback(callback, captureHandler)
+
+    computeCaptureSize()
+    setupVirtualDisplay()
+  }
+
+  private fun setupVirtualDisplay() {
+    virtualDisplay?.release()
+    virtualDisplay = null
+    imageReader?.close()
+    imageReader = null
+
+    val reader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
+    imageReader = reader
+
+    reader.setOnImageAvailableListener({ ir ->
+      val image = try {
+        ir.acquireLatestImage()
+      } catch (_: Exception) {
+        null
+      } ?: return@setOnImageAvailableListener
+
+      try {
+        if (paused) return@setOnImageAvailableListener
+        val ws = webSocket ?: return@setOnImageAvailableListener
+
+        val now = System.currentTimeMillis()
+        val minIntervalMs = (1000L / targetFps.coerceIn(3, 30))
+        if (now - lastFrameSentMs < minIntervalMs) {
+          return@setOnImageAvailableListener
+        }
+
+        // Drop frames if socket buffer is backed up
+        if (ws.queueSize() > 512 * 1024) {
+          return@setOnImageAvailableListener
+        }
+
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val pixelStride = plane.pixelStride
+        val rowStride = plane.rowStride
+        val rowPadding = rowStride - pixelStride * image.width
+
+        val tempWidth = image.width + rowPadding / pixelStride
+        val rawBitmap = Bitmap.createBitmap(tempWidth, image.height, Bitmap.Config.ARGB_8888)
+        rawBitmap.copyPixelsFromBuffer(buffer)
+
+        val finalBitmap = if (rowPadding > 0) {
+          val cropped = Bitmap.createBitmap(rawBitmap, 0, 0, image.width, image.height)
+          rawBitmap.recycle()
+          cropped
+        } else {
+          rawBitmap
+        }
+
+        val baos = ByteArrayOutputStream()
+        finalBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, baos)
+        finalBitmap.recycle()
+
+        val bytes = baos.toByteArray()
+        ws.send(bytes.toByteString(0, bytes.size))
+        lastFrameSentMs = now
+
+        val meta = JSONObject().apply {
+          put("type", "frame-meta")
+          put("width", image.width)
+          put("height", image.height)
+        }
+        ws.send(meta.toString())
+      } catch (_: Exception) {
+      } finally {
+        image.close()
+      }
+    }, captureHandler)
+
+    virtualDisplay = mediaProjection?.createVirtualDisplay(
+      "PhoneMirrorDisplay",
+      captureWidth,
+      captureHeight,
+      captureDpi,
+      DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+      reader.surface,
+      null,
+      captureHandler
+    )
+  }
+
+  fun setPaused(shouldPause: Boolean) {
+    paused = shouldPause
+    val state = if (shouldPause) "paused" else "mirroring"
+    val message = if (shouldPause) "Mirroring paused" else "Mirroring live to laptop"
+    sendWsStatus(state, message)
+    emitStatus(state, message)
+    updateNotification(message)
+  }
+
+  fun updateConfig(fps: Int, quality: Int, newMaxWidth: Int) {
+    targetFps = fps.coerceIn(3, 30)
+    jpegQuality = quality.coerceIn(20, 95)
+    val clampedWidth = newMaxWidth.coerceIn(320, 1280)
+    if (clampedWidth != maxWidth && isRunning) {
+      maxWidth = clampedWidth
+      captureHandler?.post {
+        computeCaptureSize()
+        setupVirtualDisplay()
+      }
+    }
+  }
+
+  private fun sendWsStatus(state: String, message: String) {
+    try {
+      val json = JSONObject().apply {
+        put("type", "status")
+        put("state", state)
+        put("message", message)
+      }
+      webSocket?.send(json.toString())
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun emitStatus(state: String, message: String) {
+    ScreenMirrorModule.emitStatus(state, message)
+  }
+
+  private fun stopEverything() {
+    isRunning = false
+    paused = false
+
+    try {
+      projectionCallback?.let { mediaProjection?.unregisterCallback(it) }
+    } catch (_: Exception) {
+    }
+    projectionCallback = null
+
+    try {
+      virtualDisplay?.release()
+    } catch (_: Exception) {
+    }
+    virtualDisplay = null
+
+    try {
+      imageReader?.close()
+    } catch (_: Exception) {
+    }
+    imageReader = null
+
+    try {
+      mediaProjection?.stop()
+    } catch (_: Exception) {
+    }
+    mediaProjection = null
+
+    try {
+      webSocket?.close(1000, "Stopped by user")
+    } catch (_: Exception) {
+    }
+    webSocket = null
+
+    okHttpClient?.dispatcher?.executorService?.shutdown()
+    okHttpClient = null
+
+    captureThread?.quitSafely()
+    captureThread = null
+    captureHandler = null
+  }
+
+  override fun onDestroy() {
+    stopEverything()
+    if (instance === this) {
+      instance = null
+    }
+    super.onDestroy()
+  }
+
+  private fun createNotificationChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        "Phone Mirror",
+        NotificationManager.IMPORTANCE_LOW
+      ).apply {
+        description = "Shows while your screen is being mirrored to your laptop"
+      }
+      manager.createNotificationChannel(channel)
+    }
+  }
+
+  private fun buildNotification(text: String): Notification {
+    val stopIntent = Intent(this, ScreenMirrorService::class.java).apply {
+      action = ACTION_STOP
+    }
+    val stopPending = PendingIntent.getService(
+      this,
+      1,
+      stopIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setContentTitle("Phone Mirror")
+      .setContentText(text)
+      .setSmallIcon(android.R.drawable.ic_menu_view)
+      .setOngoing(true)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
+      .build()
+  }
+
+  private fun updateNotification(text: String) {
+    val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    manager.notify(NOTIF_ID, buildNotification(text))
+  }
+}
