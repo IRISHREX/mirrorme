@@ -1,4 +1,9 @@
 const els = {
+  workspace: document.getElementById('workspace'),
+  sidebar: document.getElementById('sidebar'),
+  toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
+  toggleSidebarText: document.getElementById('toggleSidebarText'),
+  closeSidebarBtn: document.getElementById('closeSidebarBtn'),
   statusPill: document.getElementById('statusPill'),
   statusText: document.getElementById('statusText'),
   qrImage: document.getElementById('qrImage'),
@@ -23,9 +28,12 @@ const els = {
   bwChip: document.getElementById('bwChip'),
   cropChip: document.getElementById('cropChip'),
   viewModeBtn: document.getElementById('viewModeBtn'),
-  pauseBtn: document.getElementById('pauseBtn'),
   rotateBtn: document.getElementById('rotateBtn'),
+  landscapeBtn: document.getElementById('landscapeBtn'),
+  pauseBtn: document.getElementById('pauseBtn'),
   shotBtn: document.getElementById('shotBtn'),
+  recordBtn: document.getElementById('recordBtn'),
+  recordText: document.getElementById('recordText'),
   fullscreenBtn: document.getElementById('fullscreenBtn'),
   stopBtn: document.getElementById('stopBtn'),
   stage: document.getElementById('stage'),
@@ -43,7 +51,6 @@ const els = {
 };
 
 const ctx = els.mirrorCanvas.getContext('2d');
-// Offscreen canvas for fast letterboxing bar detection
 const detectCanvas = document.createElement('canvas');
 const detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true });
 
@@ -51,15 +58,23 @@ let ws = null;
 let currentPayload = null;
 let lastBitmap = null;
 let rotation = 0; // 0, 90, 180, 270
-let autoCrop = true; // Automatically crops black bars from letterboxed landscape videos!
+let autoCrop = true;
 let isPaused = false;
 let phoneConnected = false;
 let hasFrame = false;
 let decodingFrame = false;
+let sidebarHidden = false;
 
-// Crop detection cache (re-checked every 10 frames for ultra-low CPU)
-let cropRect = null; // { sx, sy, sw, sh }
+// Crop detection cache
+let cropRect = null;
 let framesSinceCropCheck = 0;
+
+// Screen recording state (MediaRecorder capturing the mirror canvas locally)
+let mediaRecorder = null;
+let recordedChunks = [];
+let isRecording = false;
+let recordStartMs = 0;
+let recordTimer = null;
 
 // Live metrics
 let frameCount = 0;
@@ -78,6 +93,15 @@ function setStatus(state, text) {
   els.statusText.textContent = text;
 }
 
+function setSidebarHidden(hidden) {
+  sidebarHidden = Boolean(hidden);
+  els.workspace.classList.toggle('sidebar-hidden', sidebarHidden);
+  els.toggleSidebarText.textContent = sidebarHidden ? 'Pair / QR' : 'Hide Panel';
+  requestAnimationFrame(() => {
+    if (lastBitmap) renderBitmap(lastBitmap);
+  });
+}
+
 function hideReconnect() {
   els.reconnectOverlay.classList.add('hidden');
 }
@@ -85,7 +109,8 @@ function hideReconnect() {
 function showReconnect(reasonText) {
   els.reconnectTitle.textContent = 'Connection lost';
   els.reconnectReason.textContent =
-    reasonText || 'The phone disconnected unexpectedly. Tap "Allow & Mirror Again" on your phone or switch to Safe Mode.';
+    reasonText ||
+    'The phone disconnected unexpectedly. Tap "Allow & Mirror Again" on your phone or switch to Safe Mode.';
   els.reconnectOverlay.classList.remove('hidden');
 }
 
@@ -94,8 +119,11 @@ function updateControlsEnabled() {
   els.pauseBtn.disabled = !phoneConnected;
   els.stopBtn.disabled = !phoneConnected;
   els.rotateBtn.disabled = !hasFrame;
+  els.landscapeBtn.disabled = !hasFrame;
   els.shotBtn.disabled = !hasFrame;
+  els.recordBtn.disabled = !hasFrame && !isRecording;
   els.fullscreenBtn.disabled = !hasFrame;
+  els.landscapeBtn.classList.toggle('active', rotation === 90 || rotation === 270);
 }
 
 function showEmpty(title, desc) {
@@ -132,15 +160,11 @@ function setPreset(fps, quality, maxWidth, sendNow = true) {
   els.widthVal.textContent = `${maxWidth} px`;
   if (sendNow) {
     const sent = sendControl('config', { fps, quality, maxWidth });
-    if (sent) {
-      showToast(`Applied ${maxWidth}p • ${fps}fps • ${quality}%`);
-    } else {
-      showToast(`Saved ${maxWidth}p • ${fps}fps for reconnect`);
-    }
+    showToast(sent ? `Applied ${maxWidth}p • ${fps}fps • ${quality}%` : `Saved ${maxWidth}p • ${fps}fps for reconnect`);
   }
 }
 
-// Fast black-bar detector for Android's letterboxed landscape video inside a portrait VirtualDisplay
+// Fast black-bar detector for Android letterboxed landscape video inside portrait VirtualDisplay
 function detectBlackBars(bitmap) {
   const dw = 96;
   const dh = Math.max(16, Math.round((bitmap.height / bitmap.width) * dw));
@@ -151,8 +175,7 @@ function detectBlackBars(bitmap) {
 
   const isRowDark = (y) => {
     let brightPixels = 0;
-    const step = 3;
-    for (let x = 2; x < dw - 2; x += step) {
+    for (let x = 2; x < dw - 2; x += 3) {
       const i = (y * dw + x) * 4;
       const lum = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
       if (lum > 18) brightPixels += 1;
@@ -167,12 +190,9 @@ function detectBlackBars(bitmap) {
   while (bottom > dh * 0.55 && isRowDark(bottom)) bottom -= 1;
 
   const barRatio = (top + (dh - 1 - bottom)) / dh;
-  // Only crop when significant letterboxing bars are detected (> 25% of frame height)
-  // AND the remaining content is landscape-shaped (wider than tall)
   if (barRatio > 0.25 && bottom - top > dh * 0.16) {
     const sy = Math.max(0, Math.floor((top / dh) * bitmap.height) - 2);
     const sh = Math.min(bitmap.height - sy, Math.ceil(((bottom - top + 1) / dh) * bitmap.height) + 4);
-    // Add subtle bottom slack for subtitles when close to the video frame
     if (bitmap.width > sh * 1.15) {
       return { sx: 0, sy, sw: bitmap.width, sh };
     }
@@ -204,40 +224,112 @@ function renderBitmap(bitmap) {
   const contentW = rotated ? sh : sw;
   const contentH = rotated ? sw : sh;
 
-  // Size canvas cleanly to fit inside the stage viewport while preserving exact aspect ratio
-  const pad = 24;
-  const availW = Math.max(200, els.stage.clientWidth - pad);
-  const availH = Math.max(200, els.stage.clientHeight - pad);
+  // Compute exact available box inside stage (accounts for floating dock height & padding)
+  const rect = els.screenWrap.getBoundingClientRect();
+  const availW = Math.max(120, Math.floor(rect.width) - 8);
+  const availH = Math.max(120, Math.floor(rect.height) - 8);
   const scale = Math.min(availW / contentW, availH / contentH);
 
-  const displayW = Math.max(1, Math.round(contentW * scale));
-  const displayH = Math.max(1, Math.round(contentH * scale));
+  const displayW = Math.max(1, Math.floor(contentW * scale));
+  const displayH = Math.max(1, Math.floor(contentH * scale));
 
-  // Render at crisp internal resolution (capped to 2x display or native crop size)
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const canvasW = Math.max(1, Math.round(displayW * dpr));
-  const canvasH = Math.max(1, Math.round(displayH * dpr));
+  const canvasW = Math.max(1, Math.floor(displayW * dpr));
+  const canvasH = Math.max(1, Math.floor(displayH * dpr));
 
-  if (els.mirrorCanvas.width !== canvasW || els.mirrorCanvas.height !== canvasH) {
+  // Don't resize canvas backing store while recording to avoid breaking MediaRecorder stream
+  if (!isRecording && (els.mirrorCanvas.width !== canvasW || els.mirrorCanvas.height !== canvasH)) {
     els.mirrorCanvas.width = canvasW;
     els.mirrorCanvas.height = canvasH;
   }
   els.mirrorCanvas.style.width = `${displayW}px`;
   els.mirrorCanvas.style.height = `${displayH}px`;
 
+  const cw = els.mirrorCanvas.width;
+  const ch = els.mirrorCanvas.height;
+
   ctx.save();
   ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, canvasW, canvasH);
-  ctx.translate(canvasW / 2, canvasH / 2);
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.translate(cw / 2, ch / 2);
   ctx.rotate((rotation * Math.PI) / 180);
-  const drawW = rotated ? canvasH : canvasW;
-  const drawH = rotated ? canvasW : canvasH;
-  ctx.drawImage(bitmap, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
+
+  // Preserve exact aspect ratio inside the canvas backing store
+  const fitScale = Math.min(cw / contentW, ch / contentH);
+  const unrotW = sw * fitScale;
+  const unrotH = sh * fitScale;
+  ctx.drawImage(bitmap, sx, sy, sw, sh, -unrotW / 2, -unrotH / 2, unrotW, unrotH);
   ctx.restore();
+}
+
+function formatDuration(ms) {
+  const totalSec = Math.floor(ms / 1000);
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  return `${m}:${s}`;
+}
+
+function startRecording() {
+  if (!hasFrame || isRecording) return;
+  try {
+    const stream = els.mirrorCanvas.captureStream(24);
+    const mimeCandidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+    const mimeType = mimeCandidates.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+    recordedChunks = [];
+    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) recordedChunks.push(e.data);
+    };
+
+    mediaRecorder.onstop = () => {
+      const blob = new Blob(recordedChunks, { type: mimeType || 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `phone-mirror-recording-${Date.now()}.webm`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast('Screen recording saved (.webm)');
+    };
+
+    mediaRecorder.start(250);
+    isRecording = true;
+    recordStartMs = Date.now();
+    els.recordBtn.classList.add('recording');
+    els.recordText.textContent = 'Stop 00:00';
+    recordTimer = setInterval(() => {
+      els.recordText.textContent = `Stop ${formatDuration(Date.now() - recordStartMs)}`;
+    }, 500);
+    showToast('Recording started (video only)');
+  } catch (err) {
+    showToast(`Could not start recording: ${err.message}`);
+  }
+}
+
+function stopRecording() {
+  if (!isRecording) return;
+  isRecording = false;
+  clearInterval(recordTimer);
+  recordTimer = null;
+  els.recordBtn.classList.remove('recording');
+  els.recordText.textContent = 'Record';
+  try {
+    mediaRecorder?.stop();
+  } catch {}
+  mediaRecorder = null;
+  updateControlsEnabled();
 }
 
 window.addEventListener('resize', () => {
   if (lastBitmap) renderBitmap(lastBitmap);
+});
+
+document.addEventListener('fullscreenchange', () => {
+  els.fullscreenBtn.textContent = document.fullscreenElement ? 'Exit Full' : 'Fullscreen';
+  requestAnimationFrame(() => {
+    if (lastBitmap) renderBitmap(lastBitmap);
+  });
 });
 
 async function loadSession() {
@@ -247,6 +339,7 @@ async function loadSession() {
   els.qrImage.src = data.qrDataUrl;
   els.manualHost.textContent = `${data.payload.host}:${data.payload.port}`;
   els.manualToken.textContent = data.payload.token;
+  els.manualToken.title = data.payload.token;
 
   els.ifaceSelect.innerHTML = '';
   for (const iface of data.interfaces || []) {
@@ -268,7 +361,7 @@ async function loadSession() {
     els.deviceChip.textContent = data.phoneInfo?.device || 'Android Phone';
     applyPhoneState(data.phoneState || 'connected', data.phoneStateMessage || '');
   } else if (data.lastDisconnectUnexpected && hasFrame) {
-    setStatus('error', 'Disconnected — tap Retry');
+    setStatus('error', 'Disconnected — Retry');
     showReconnect(data.lastDisconnectReason);
   } else {
     els.deviceChip.textContent = 'No device';
@@ -288,7 +381,7 @@ function applyPhoneState(state, message) {
     els.pauseBtn.textContent = 'Resume';
     setStatus('paused', message || 'Paused');
   } else if (state === 'requesting') {
-    setStatus('requesting', message || 'Allow screen capture on phone…');
+    setStatus('requesting', message || 'Allow on phone…');
     if (!hasFrame) {
       showEmpty(
         'Allow Screen Mirroring on your phone',
@@ -304,6 +397,7 @@ function applyPhoneState(state, message) {
   } else if (state === 'error') {
     setStatus('error', message || 'Error on phone');
   } else if (state === 'stopped') {
+    if (isRecording) stopRecording();
     isPaused = false;
     els.pauseBtn.textContent = 'Pause';
     hideReconnect();
@@ -329,7 +423,7 @@ function connectWebSocket() {
     if (event.data instanceof Blob) {
       frameCount += 1;
       bytesCount += event.data.size;
-      if (decodingFrame) return; // Drop stale frame if decoder is busy (keeps latency low in HD)
+      if (decodingFrame) return;
       decodingFrame = true;
       try {
         const bitmap = await createImageBitmap(event.data);
@@ -372,13 +466,14 @@ function connectWebSocket() {
           els.resChip.textContent = `${msg.width} × ${msg.height}`;
         }
       } else if (msg.type === 'phone-disconnected') {
+        if (isRecording) stopRecording();
         phoneConnected = false;
         isPaused = false;
         els.pauseBtn.textContent = 'Pause';
         els.fpsChip.textContent = '0 fps';
         els.bwChip.textContent = '0 KB/s';
         if (msg.unexpected && hasFrame) {
-          setStatus('error', 'Connection lost — waiting to retry');
+          setStatus('error', 'Connection lost — Retry');
           showReconnect(msg.reason);
           showToast('Connection dropped — ready to retry');
         } else {
@@ -391,6 +486,7 @@ function connectWebSocket() {
         }
         updateControlsEnabled();
       } else if (msg.type === 'session-updated') {
+        if (isRecording) stopRecording();
         hideReconnect();
         loadSession().then(() => connectWebSocket());
       }
@@ -408,7 +504,7 @@ function connectWebSocket() {
   };
 }
 
-// Track live FPS & bandwidth once per second
+// Track live FPS & bandwidth
 setInterval(() => {
   const now = performance.now();
   const dt = (now - lastStatsTick) / 1000;
@@ -426,6 +522,9 @@ setInterval(() => {
 }, 1000);
 
 // UI Events
+els.toggleSidebarBtn.addEventListener('click', () => setSidebarHidden(!sidebarHidden));
+els.closeSidebarBtn.addEventListener('click', () => setSidebarHidden(true));
+
 els.ifaceSelect.addEventListener('change', async () => {
   await fetch('/api/session/host', {
     method: 'POST',
@@ -440,7 +539,7 @@ els.regenBtn.addEventListener('click', async () => {
   await fetch('/api/session/regenerate', { method: 'POST' });
   await loadSession();
   connectWebSocket();
-  showEmpty('New QR code generated', 'Scan the new QR code on the left from your Phone Mirror app.');
+  showEmpty('New QR code generated', 'Scan the new QR code in the left panel from your Phone Mirror app.');
   showToast('Generated new pairing session');
 });
 
@@ -481,25 +580,31 @@ els.viewModeBtn.addEventListener('click', () => {
   autoCrop = !autoCrop;
   framesSinceCropCheck = 10;
   els.viewModeBtn.textContent = autoCrop ? 'Auto Crop: ON' : 'Auto Crop: OFF';
+  els.viewModeBtn.classList.toggle('active', autoCrop);
   if (lastBitmap) renderBitmap(lastBitmap);
   showToast(autoCrop ? 'Auto-crop black bars enabled' : 'Showing full raw frame');
 });
 
+els.rotateBtn.addEventListener('click', () => {
+  rotation = (rotation + 90) % 360;
+  updateControlsEnabled();
+  if (lastBitmap) renderBitmap(lastBitmap);
+});
+
+els.landscapeBtn.addEventListener('click', () => {
+  rotation = rotation === 90 || rotation === 270 ? 0 : 90;
+  updateControlsEnabled();
+  if (lastBitmap) renderBitmap(lastBitmap);
+  showToast(rotation === 90 ? 'Switched to Landscape view' : 'Switched to Portrait view');
+});
+
 els.pauseBtn.addEventListener('click', () => {
-  if (isPaused) {
-    sendControl('resume');
-  } else {
-    sendControl('pause');
-  }
+  sendControl(isPaused ? 'resume' : 'pause');
 });
 
 els.stopBtn.addEventListener('click', () => {
+  if (isRecording) stopRecording();
   sendControl('stop');
-});
-
-els.rotateBtn.addEventListener('click', () => {
-  rotation = (rotation + 90) % 360;
-  if (lastBitmap) renderBitmap(lastBitmap);
 });
 
 els.shotBtn.addEventListener('click', () => {
@@ -509,6 +614,14 @@ els.shotBtn.addEventListener('click', () => {
   link.href = els.mirrorCanvas.toDataURL('image/png');
   link.click();
   showToast('Screenshot saved');
+});
+
+els.recordBtn.addEventListener('click', () => {
+  if (isRecording) {
+    stopRecording();
+  } else {
+    startRecording();
+  }
 });
 
 els.fullscreenBtn.addEventListener('click', () => {

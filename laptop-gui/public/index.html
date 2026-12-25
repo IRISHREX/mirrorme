@@ -11,21 +11,48 @@
       <header class="topbar">
         <div class="brand">
           <div class="brand-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
               <line x1="10" y1="18" x2="14" y2="18"></line>
             </svg>
           </div>
           <div>
             <h1>Phone Mirror</h1>
-            <p class="subtitle">Scan QR from your Android app to mirror live over Wi-Fi</p>
+            <p class="subtitle">Local Wi-Fi screen mirroring</p>
           </div>
         </div>
 
+        <div class="topbar-center">
+          <span class="stat-chip" id="deviceChip">No device</span>
+          <span class="stat-chip" id="resChip">— × —</span>
+          <span class="stat-chip" id="fpsChip">0 fps</span>
+          <span class="stat-chip" id="bwChip">0 KB/s</span>
+          <span class="stat-chip stat-crop hidden" id="cropChip">Landscape Crop</span>
+        </div>
+
         <div class="status-group">
+          <button
+            id="toggleSidebarBtn"
+            class="btn btn-secondary btn-sm btn-icon"
+            title="Show or hide QR pairing & settings panel"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+              <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+              <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            </svg>
+            <span id="toggleSidebarText">Hide Panel</span>
+          </button>
+
           <span class="security-badge" title="GUI is restricted to this laptop only. Phone must be on the exact same Wi-Fi subnet.">
-            🔒 Local Wi-Fi Only
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="5" y="11" width="14" height="10" rx="2"></rect>
+              <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
+            </svg>
+            Local Wi-Fi Only
           </span>
+
           <span id="statusPill" class="status-pill status-idle">
             <span class="dot"></span>
             <span id="statusText">Waiting for phone…</span>
@@ -33,40 +60,45 @@
         </div>
       </header>
 
-      <main class="workspace">
-        <!-- Left Sidebar: QR Pairing & Controls -->
-        <aside class="sidebar">
+      <main class="workspace" id="workspace">
+        <!-- Collapsible Left Sidebar -->
+        <aside class="sidebar" id="sidebar">
           <section class="card qr-card">
             <div class="card-header">
               <h2>Pair Phone</h2>
-              <button id="regenBtn" class="btn btn-ghost btn-sm" title="Generate a new QR code & disconnect">
-                New QR
-              </button>
+              <div class="card-header-actions">
+                <button id="regenBtn" class="btn btn-ghost btn-xs" title="Generate a new QR code & disconnect">
+                  New QR
+                </button>
+                <button id="closeSidebarBtn" class="btn btn-ghost btn-xs icon-only" title="Close panel">
+                  ✕
+                </button>
+              </div>
             </div>
 
             <div class="qr-frame">
               <img id="qrImage" alt="QR Code for phone pairing" />
             </div>
 
-            <div class="steps">
-              <div class="step"><span class="step-num">1</span> Open the <strong>Phone Mirror</strong> app on Android</div>
-              <div class="step"><span class="step-num">2</span> Tap <strong>Scan QR Code</strong> and scan above</div>
-              <div class="step"><span class="step-num">3</span> Tap <strong>Start now / Allow</strong> on your phone</div>
-            </div>
+            <ol class="steps">
+              <li><span class="step-num">1</span><span>Open <strong>Phone Mirror</strong> on your Android phone</span></li>
+              <li><span class="step-num">2</span><span>Tap <strong>Scan QR Code</strong> and point at the QR above</span></li>
+              <li><span class="step-num">3</span><span>Tap <strong>Start now / Allow</strong> on your phone</span></li>
+            </ol>
 
             <div class="field">
-              <label for="ifaceSelect">Network Interface (Wi-Fi IP)</label>
+              <label for="ifaceSelect">Wi-Fi Interface</label>
               <select id="ifaceSelect"></select>
             </div>
 
             <div class="manual-box">
               <div class="manual-row">
                 <span class="manual-label">Server</span>
-                <code id="manualHost">—</code>
+                <code id="manualHost" class="mono-val">—</code>
               </div>
               <div class="manual-row">
                 <span class="manual-label">Token</span>
-                <code id="manualToken">—</code>
+                <code id="manualToken" class="mono-val token-ellipsis">—</code>
               </div>
               <button id="copyManualBtn" class="btn btn-secondary btn-full btn-sm">Copy Pairing JSON</button>
             </div>
@@ -112,44 +144,24 @@
             </button>
 
             <p class="audio-note">
-              Audio note: the current Android app streams video only (no sound). Use your phone speakers/Bluetooth until audio capture is added to the app.
+              Audio note: the current Android app streams video only (no sound). Use your phone speakers or Bluetooth audio for sound.
             </p>
           </section>
         </aside>
 
-        <!-- Right Stage: Live Mirror Viewport -->
-        <section class="stage-panel">
-          <div class="stage-toolbar">
-            <div class="stats">
-              <span class="stat-chip" id="deviceChip">No device</span>
-              <span class="stat-chip" id="resChip">— × —</span>
-              <span class="stat-chip" id="fpsChip">0 fps</span>
-              <span class="stat-chip" id="bwChip">0 KB/s</span>
-              <span class="stat-chip stat-crop hidden" id="cropChip">Landscape Crop Active</span>
-            </div>
-
-            <div class="actions">
-              <button
-                id="viewModeBtn"
-                class="btn btn-secondary btn-sm"
-                title="Automatically crop black letterboxing bars when playing landscape video"
-              >
-                Auto Crop: ON
-              </button>
-              <button id="pauseBtn" class="btn btn-secondary btn-sm" disabled>Pause</button>
-              <button id="rotateBtn" class="btn btn-secondary btn-sm" disabled>Rotate 90°</button>
-              <button id="shotBtn" class="btn btn-secondary btn-sm" disabled>Screenshot</button>
-              <button id="fullscreenBtn" class="btn btn-secondary btn-sm" disabled>Fullscreen</button>
-              <button id="stopBtn" class="btn btn-danger btn-sm" disabled>Stop Mirror</button>
-            </div>
-          </div>
-
+        <!-- Main Live Mirror Stage -->
+        <section class="stage-panel" id="stagePanel">
           <div class="stage" id="stage">
             <div class="empty-state" id="emptyState">
-              <div class="empty-icon">📱</div>
+              <div class="empty-badge">
+                <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5"></rect>
+                  <line x1="10" y1="18" x2="14" y2="18"></line>
+                </svg>
+              </div>
               <h3 id="emptyTitle">Ready to mirror your phone</h3>
               <p id="emptyDesc">
-                Make sure your laptop and Android phone are on the same Wi-Fi network, then scan the QR code on the left.
+                Keep your laptop and Android phone on the same Wi-Fi network, then scan the QR code in the left panel.
               </p>
             </div>
 
@@ -157,7 +169,7 @@
               <canvas id="mirrorCanvas" aria-label="Live phone screen mirror"></canvas>
             </div>
 
-            <!-- Disconnect / Retry Overlay (keeps last frame visible underneath) -->
+            <!-- Disconnect / Retry Overlay -->
             <div class="reconnect-overlay hidden" id="reconnectOverlay" role="alert">
               <div class="reconnect-card">
                 <h3 id="reconnectTitle">Connection lost</h3>
@@ -166,9 +178,45 @@
                 </p>
                 <div class="reconnect-actions">
                   <button id="retryBtn" class="btn btn-primary btn-sm">Retry Connection</button>
-                  <button id="safeModeBtn" class="btn btn-secondary btn-sm">Use Safe Mode (720p)</button>
+                  <button id="safeModeBtn" class="btn btn-secondary btn-sm">Safe Mode (720p)</button>
                 </div>
               </div>
+            </div>
+
+            <!-- Floating Control Dock -->
+            <div class="dock" id="dock" role="toolbar" aria-label="Mirror controls">
+              <button
+                id="viewModeBtn"
+                class="dock-btn active"
+                title="Automatically crop black bars from letterboxed landscape videos"
+              >
+                Auto Crop: ON
+              </button>
+              <span class="dock-sep"></span>
+              <button id="rotateBtn" class="dock-btn" disabled title="Rotate display 90° clockwise">
+                Rotate 90°
+              </button>
+              <button id="landscapeBtn" class="dock-btn" disabled title="Toggle landscape orientation">
+                Landscape
+              </button>
+              <span class="dock-sep"></span>
+              <button id="pauseBtn" class="dock-btn" disabled title="Pause or resume mirroring">
+                Pause
+              </button>
+              <button id="shotBtn" class="dock-btn" disabled title="Save PNG screenshot">
+                Screenshot
+              </button>
+              <button id="recordBtn" class="dock-btn" disabled title="Record mirrored screen as WebM video">
+                <span class="rec-dot" id="recDot"></span>
+                <span id="recordText">Record</span>
+              </button>
+              <button id="fullscreenBtn" class="dock-btn" disabled title="Toggle fullscreen">
+                Fullscreen
+              </button>
+              <span class="dock-sep"></span>
+              <button id="stopBtn" class="dock-btn dock-danger" disabled title="Stop mirroring session">
+                Stop
+              </button>
             </div>
           </div>
         </section>
