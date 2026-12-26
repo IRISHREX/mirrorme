@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="biomechasoft_accessibility_description">Allows a helper to perform taps, swipes, navigation (Back/Home/Recents), and text input ONLY when you explicitly tap Allow Control during an active Biomechasoft Control session. You can revoke access at any time.</string>
+</resources>
