@@ -8,6 +8,7 @@ const QRCode = require('qrcode');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const DEFAULT_PORT = Number(process.env.PORT) || 4789;
+const MAX_DEVICES = 4;
 const NO_OPEN = process.argv.includes('--no-open');
 
 function normalizeIp(rawIp) {
@@ -73,6 +74,12 @@ function generateToken() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+function tokensEqual(a, b) {
+  const expected = Buffer.from(String(a || ''), 'utf8');
+  const provided = Buffer.from(String(b || ''), 'utf8');
+  return expected.length > 0 && expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
+}
+
 function openBrowser(url) {
   if (NO_OPEN) return;
   const platform = process.platform;
@@ -85,22 +92,35 @@ function openBrowser(url) {
   exec(cmd, () => {});
 }
 
+function createDeviceSlot(id) {
+  return {
+    id,
+    token: generateToken(),
+    phoneSocket: null,
+    phoneInfo: null,
+    phoneState: 'idle',
+    phoneStateMessage: '',
+    lastDisconnectReason: '',
+    lastDisconnectUnexpected: false,
+    stoppedByUser: false,
+    lastAppliedConfig: null,
+    viewerSockets: new Set(),
+  };
+}
+
 function createMirrorServer(options = {}) {
-  const requestedPort = Number(options.port) || DEFAULT_PORT;
+  const requestedPort = options.port !== undefined ? Number(options.port) : DEFAULT_PORT;
   const autoOpenBrowser = options.autoOpenBrowser !== undefined ? options.autoOpenBrowser : true;
 
   let activePort = requestedPort;
-  let sessionToken = generateToken();
   let selectedHost = null;
-  let phoneSocket = null;
-  let phoneInfo = null;
-  let phoneState = 'idle';
-  let phoneStateMessage = '';
-  let lastDisconnectReason = '';
-  let lastDisconnectUnexpected = false;
-  let stoppedByUser = false;
-  let lastAppliedConfig = null;
-  const viewerSockets = new Set();
+  const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => createDeviceSlot(idx + 1));
+
+  function getSlot(slotId) {
+    const num = Number(slotId);
+    if (!Number.isInteger(num) || num < 1 || num > MAX_DEVICES) return slots[0];
+    return slots[num - 1];
+  }
 
   function getActiveInterface() {
     const list = getLocalIPv4Interfaces();
@@ -120,34 +140,56 @@ function createMirrorServer(options = {}) {
     return isSameSubnet(ip, active.address, active.netmask);
   }
 
-  function buildPairingPayload() {
+  function buildPairingPayload(slot) {
     const active = getActiveInterface();
     return {
       v: 1,
       app: 'phone-mirror',
       host: active.address,
       port: activePort,
-      token: sessionToken,
-      name: os.hostname(),
+      token: slot.token,
+      name: `${os.hostname()} #${slot.id}`,
+      slot: slot.id,
     };
   }
 
-  function broadcastToViewers(message) {
+  function broadcastToSlotViewers(slot, message) {
     const serialized = typeof message === 'string' ? message : JSON.stringify(message);
-    for (const client of viewerSockets) {
+    for (const client of slot.viewerSockets) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(serialized);
       }
     }
   }
 
-  function broadcastBinaryToViewers(buffer) {
-    for (const client of viewerSockets) {
+  function broadcastBinaryToSlotViewers(slot, buffer) {
+    for (const client of slot.viewerSockets) {
       // Allow higher burst headroom for 1080p HD frames without dropping socket
       if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 4 * 1024 * 1024) {
         client.send(buffer, { binary: true });
       }
     }
+  }
+
+  function resetSlotSession(slot) {
+    slot.stoppedByUser = true;
+    if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN) {
+      try {
+        slot.phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
+      } catch {}
+      try {
+        slot.phoneSocket.close(1000, 'Session regenerated');
+      } catch {}
+    }
+    slot.token = generateToken();
+    slot.phoneSocket = null;
+    slot.phoneInfo = null;
+    slot.phoneState = 'idle';
+    slot.phoneStateMessage = '';
+    slot.lastDisconnectReason = '';
+    slot.lastDisconnectUnexpected = false;
+    slot.lastAppliedConfig = null;
+    broadcastToSlotViewers(slot, { type: 'session-updated', slot: slot.id, token: slot.token });
   }
 
   const app = express();
@@ -168,7 +210,7 @@ function createMirrorServer(options = {}) {
   // STRICT loopback-only access for GUI & pairing API
   app.use((req, res, next) => {
     if (!isLoopbackIp(req.socket.remoteAddress)) {
-      res.status(403).type('text/plain').send('Forbidden: Phone Mirror GUI is restricted to this laptop only.');
+      res.status(403).type('text/plain').send('Forbidden: Biomechasoft GUI is restricted to this laptop only.');
       return;
     }
     next();
@@ -181,19 +223,35 @@ function createMirrorServer(options = {}) {
     try {
       const interfaces = getLocalIPv4Interfaces();
       const active = getActiveInterface();
-      const payload = buildPairingPayload();
-      const qrDataUrl = await QRCode.toDataURL(JSON.stringify(payload), {
-        width: 320,
-        margin: 2,
-        errorCorrectionLevel: 'M',
-        color: {
-          dark: '#0f172a',
-          light: '#ffffff',
-        },
-      });
+      const slotPayloads = await Promise.all(
+        slots.map(async (slot) => {
+          const payload = buildPairingPayload(slot);
+          const qrDataUrl = await QRCode.toDataURL(JSON.stringify(payload), {
+            width: 300,
+            margin: 2,
+            errorCorrectionLevel: 'M',
+            color: { dark: '#0f172a', light: '#ffffff' },
+          });
+          return {
+            id: slot.id,
+            payload,
+            qrDataUrl,
+            phoneConnected: Boolean(slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN),
+            phoneInfo: slot.phoneInfo,
+            phoneState: slot.phoneState,
+            phoneStateMessage: slot.phoneStateMessage,
+            lastDisconnectReason: slot.lastDisconnectReason,
+            lastDisconnectUnexpected: slot.lastDisconnectUnexpected,
+          };
+        })
+      );
+
+      const primary = slotPayloads[0];
       res.json({
-        payload,
-        qrDataUrl,
+        maxDevices: MAX_DEVICES,
+        slots: slotPayloads,
+        payload: primary.payload,
+        qrDataUrl: primary.qrDataUrl,
         interfaces,
         security: {
           localOnly: true,
@@ -201,12 +259,12 @@ function createMirrorServer(options = {}) {
           subnetMask: active.netmask,
           hasLanInterface: active.address !== '127.0.0.1',
         },
-        phoneConnected: Boolean(phoneSocket && phoneSocket.readyState === WebSocket.OPEN),
-        phoneInfo,
-        phoneState,
-        phoneStateMessage,
-        lastDisconnectReason,
-        lastDisconnectUnexpected,
+        phoneConnected: primary.phoneConnected,
+        phoneInfo: primary.phoneInfo,
+        phoneState: primary.phoneState,
+        phoneStateMessage: primary.phoneStateMessage,
+        lastDisconnectReason: primary.lastDisconnectReason,
+        lastDisconnectUnexpected: primary.lastDisconnectUnexpected,
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -242,24 +300,16 @@ function createMirrorServer(options = {}) {
     res.json({ host: getActiveInterface().address });
   });
 
-  app.post('/api/session/regenerate', (_req, res) => {
-    stoppedByUser = true;
-    if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
-      try {
-        phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
-      } catch {}
-      phoneSocket.close(1000, 'Session regenerated');
+  app.post('/api/session/regenerate', (req, res) => {
+    const requestedSlot = req.body?.slot;
+    if (requestedSlot === 'all') {
+      slots.forEach(resetSlotSession);
+      res.json({ ok: true, tokens: slots.map((s) => ({ slot: s.id, token: s.token })) });
+      return;
     }
-    sessionToken = generateToken();
-    phoneSocket = null;
-    phoneInfo = null;
-    phoneState = 'idle';
-    phoneStateMessage = '';
-    lastDisconnectReason = '';
-    lastDisconnectUnexpected = false;
-    lastAppliedConfig = null;
-    broadcastToViewers({ type: 'session-updated', token: sessionToken });
-    res.json({ ok: true, token: sessionToken });
+    const slot = getSlot(requestedSlot || 1);
+    resetSlotSession(slot);
+    res.json({ ok: true, slot: slot.id, token: slot.token });
   });
 
   const server = http.createServer(app);
@@ -300,7 +350,6 @@ function createMirrorServer(options = {}) {
     ws.on('pong', () => {
       ws._missedPongs = 0;
     });
-    // Disable Nagle's algorithm for lower frame latency
     try {
       req.socket?.setNoDelay?.(true);
     } catch {}
@@ -317,80 +366,117 @@ function createMirrorServer(options = {}) {
         return;
       }
 
-      const expected = Buffer.from(sessionToken, 'utf8');
-      const provided = Buffer.from(token, 'utf8');
-      const tokenOk = expected.length === provided.length && crypto.timingSafeEqual(expected, provided);
-      if (!tokenOk) {
+      const matchedSlot = slots.find((s) => tokensEqual(s.token, token));
+      if (!matchedSlot) {
         ws.send(JSON.stringify({ type: 'error', message: 'Invalid or expired session token. Please rescan the QR code.' }));
         ws.close(4001, 'Invalid token');
         return;
       }
 
-      if (phoneSocket && phoneSocket !== ws && phoneSocket.readyState === WebSocket.OPEN) {
-        phoneSocket.close(1000, 'Replaced by new connection');
+      const cleanIp = normalizeIp(remoteIp);
+      const deviceName = url.searchParams.get('device') || 'Android Phone';
+
+      // Smart slot assignment:
+      // 1. If the matched slot is empty, use it.
+      // 2. If the same device/IP is reconnecting to a slot, reuse that slot.
+      // 3. If a different live device is already on matchedSlot (e.g. multiple phones scanned the same QR),
+      //    route the new phone into the next available empty slot so up to 4 phones can connect at once!
+      let slot = matchedSlot;
+      const isMatchedBusy =
+        matchedSlot.phoneSocket && matchedSlot.phoneSocket.readyState === WebSocket.OPEN;
+      const isSameDeviceOnMatched =
+        matchedSlot.phoneInfo &&
+        matchedSlot.phoneInfo.ip === cleanIp &&
+        matchedSlot.phoneInfo.device === deviceName;
+
+      if (isMatchedBusy && !isSameDeviceOnMatched) {
+        const existingReconnectSlot = slots.find(
+          (s) =>
+            s.phoneInfo &&
+            s.phoneInfo.ip === cleanIp &&
+            s.phoneInfo.device === deviceName
+        );
+        const freeSlot = slots.find(
+          (s) => !s.phoneSocket || s.phoneSocket.readyState !== WebSocket.OPEN
+        );
+        if (existingReconnectSlot) {
+          slot = existingReconnectSlot;
+        } else if (freeSlot) {
+          slot = freeSlot;
+        } else {
+          ws.send(JSON.stringify({ type: 'error', message: 'Maximum 4 devices are already connected.' }));
+          ws.close(4004, 'Max 4 devices connected');
+          return;
+        }
       }
 
-      stoppedByUser = false;
-      lastDisconnectReason = '';
-      lastDisconnectUnexpected = false;
-      phoneSocket = ws;
-      phoneInfo = {
-        device: url.searchParams.get('device') || 'Android Phone',
-        ip: normalizeIp(remoteIp),
+      if (slot.phoneSocket && slot.phoneSocket !== ws && slot.phoneSocket.readyState === WebSocket.OPEN) {
+        slot.phoneSocket.close(1000, 'Replaced by new connection');
+      }
+
+      slot.stoppedByUser = false;
+      slot.lastDisconnectReason = '';
+      slot.lastDisconnectUnexpected = false;
+      slot.phoneSocket = ws;
+      slot.phoneInfo = {
+        device: deviceName,
+        ip: cleanIp,
         connectedAt: Date.now(),
       };
-      phoneState = 'connected';
-      phoneStateMessage = 'Waiting for permission on phone...';
+      slot.phoneState = 'connected';
+      slot.phoneStateMessage = 'Waiting for permission on phone...';
 
-      console.log(`[Phone connected] ${phoneInfo.device} (${phoneInfo.ip})`);
-      broadcastToViewers({
+      console.log(`[Phone connected slot=${slot.id}] ${slot.phoneInfo.device} (${slot.phoneInfo.ip})`);
+      broadcastToSlotViewers(slot, {
         type: 'phone-connected',
-        device: phoneInfo.device,
-        ip: phoneInfo.ip,
-        state: phoneState,
-        message: phoneStateMessage,
+        slot: slot.id,
+        device: slot.phoneInfo.device,
+        ip: slot.phoneInfo.ip,
+        state: slot.phoneState,
+        message: slot.phoneStateMessage,
       });
 
-      // Re-apply last safe config if the user clicked Safe Mode before reconnecting
-      if (lastAppliedConfig) {
+      if (slot.lastAppliedConfig) {
         try {
-          ws.send(JSON.stringify({ type: 'control', action: 'config', ...lastAppliedConfig }));
+          ws.send(JSON.stringify({ type: 'control', action: 'config', ...slot.lastAppliedConfig }));
         } catch {}
       }
 
       ws.on('message', (data, isBinary) => {
-        ws._missedPongs = 0; // Active incoming frames also prove the socket is alive
+        ws._missedPongs = 0;
         if (isBinary) {
-          broadcastBinaryToViewers(data);
+          broadcastBinaryToSlotViewers(slot, data);
           return;
         }
         try {
           const msg = JSON.parse(data.toString());
           if (msg.type === 'status') {
-            phoneState = msg.state || phoneState;
-            phoneStateMessage = msg.message || '';
-            broadcastToViewers({
+            slot.phoneState = msg.state || slot.phoneState;
+            slot.phoneStateMessage = msg.message || '';
+            broadcastToSlotViewers(slot, {
               type: 'phone-status',
-              state: phoneState,
-              message: phoneStateMessage,
-              device: phoneInfo?.device || 'Android Phone',
+              slot: slot.id,
+              state: slot.phoneState,
+              message: slot.phoneStateMessage,
+              device: slot.phoneInfo?.device || 'Android Phone',
             });
-          } else if (msg.type === 'frame-meta') {
-            broadcastToViewers(msg);
+          } else if (msg.type === 'frame-meta' || msg.type === 'control-response' || msg.type === 'control-revoked') {
+            broadcastToSlotViewers(slot, { ...msg, slot: slot.id });
           } else if (msg.type === 'hello') {
-            phoneInfo = {
-              ...phoneInfo,
-              device: msg.device || phoneInfo?.device || 'Android Phone',
+            slot.phoneInfo = {
+              ...slot.phoneInfo,
+              device: msg.device || slot.phoneInfo?.device || 'Android Phone',
               width: msg.width,
               height: msg.height,
             };
-            broadcastToViewers({
+            broadcastToSlotViewers(slot, {
               type: 'phone-connected',
-              device: phoneInfo.device,
-              ip: phoneInfo.ip,
-              width: phoneInfo.width,
-              height: phoneInfo.height,
-              state: phoneState,
+              slot: slot.id,
+              device: slot.phoneInfo.device,
+              ip: slot.phoneInfo.ip,
+              width: slot.phoneInfo.width,
+              height: slot.phoneInfo.height,
+              state: slot.phoneState,
             });
           }
         } catch {
@@ -399,11 +485,11 @@ function createMirrorServer(options = {}) {
       });
 
       ws.on('close', (code, reasonBuf) => {
-        if (phoneSocket === ws) {
+        if (slot.phoneSocket === ws) {
           const reasonText = reasonBuf ? reasonBuf.toString() : '';
-          const unexpected = !stoppedByUser && code !== 1000;
-          lastDisconnectUnexpected = unexpected;
-          lastDisconnectReason =
+          const unexpected = !slot.stoppedByUser && code !== 1000;
+          slot.lastDisconnectUnexpected = unexpected;
+          slot.lastDisconnectReason =
             reasonText ||
             (code === 1006
               ? 'Connection dropped (likely Wi-Fi spike in HD mode)'
@@ -411,25 +497,26 @@ function createMirrorServer(options = {}) {
               ? 'Stopped normally'
               : `Disconnected (code ${code})`);
 
-          console.log(`[Phone disconnected] code=${code} reason="${lastDisconnectReason}" unexpected=${unexpected}`);
-          phoneSocket = null;
-          phoneState = unexpected ? 'error' : 'idle';
-          phoneStateMessage = lastDisconnectReason;
-          broadcastToViewers({
+          console.log(`[Phone disconnected slot=${slot.id}] code=${code} reason="${slot.lastDisconnectReason}" unexpected=${unexpected}`);
+          slot.phoneSocket = null;
+          slot.phoneState = unexpected ? 'error' : 'idle';
+          slot.phoneStateMessage = slot.lastDisconnectReason;
+          broadcastToSlotViewers(slot, {
             type: 'phone-disconnected',
+            slot: slot.id,
             code,
-            reason: lastDisconnectReason,
+            reason: slot.lastDisconnectReason,
             unexpected,
-            device: phoneInfo?.device || 'Android Phone',
+            device: slot.phoneInfo?.device || 'Android Phone',
           });
-          stoppedByUser = false;
+          slot.stoppedByUser = false;
         }
       });
 
       ws.on('error', (err) => {
-        console.error('[Phone WS error]', err.message);
-        lastDisconnectReason = err.message;
-        lastDisconnectUnexpected = true;
+        console.error(`[Phone WS error slot=${slot.id}]`, err.message);
+        slot.lastDisconnectReason = err.message;
+        slot.lastDisconnectUnexpected = true;
       });
       return;
     }
@@ -441,37 +528,65 @@ function createMirrorServer(options = {}) {
       return;
     }
 
-    viewerSockets.add(ws);
+    const slot = getSlot(url.searchParams.get('slot') || 1);
+    slot.viewerSockets.add(ws);
+
     ws.send(
       JSON.stringify({
         type: 'init',
-        phoneConnected: Boolean(phoneSocket && phoneSocket.readyState === WebSocket.OPEN),
-        device: phoneInfo?.device || null,
-        ip: phoneInfo?.ip || null,
-        state: phoneState,
-        message: phoneStateMessage,
-        lastDisconnectReason,
-        lastDisconnectUnexpected,
+        slot: slot.id,
+        phoneConnected: Boolean(slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN),
+        device: slot.phoneInfo?.device || null,
+        ip: slot.phoneInfo?.ip || null,
+        width: slot.phoneInfo?.width || null,
+        height: slot.phoneInfo?.height || null,
+        state: slot.phoneState,
+        message: slot.phoneStateMessage,
+        lastDisconnectReason: slot.lastDisconnectReason,
+        lastDisconnectUnexpected: slot.lastDisconnectUnexpected,
       })
     );
 
     ws.on('message', (data, isBinary) => {
-      if (isBinary) return;
+      if (isBinary) {
+        // Forward viewer walkie-talkie 'A' 'U' PCM16LE audio to phone/sender if open
+        const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+        if (
+          buf.length > 7 &&
+          buf[0] === 0x41 &&
+          buf[1] === 0x55 &&
+          slot.phoneSocket &&
+          slot.phoneSocket.readyState === WebSocket.OPEN &&
+          slot.phoneSocket.bufferedAmount < 1024 * 1024
+        ) {
+          slot.phoneSocket.send(buf, { binary: true });
+        }
+        return;
+      }
       try {
         const msg = JSON.parse(data.toString());
         if (msg.type === 'control') {
           if (msg.action === 'stop') {
-            stoppedByUser = true;
+            slot.stoppedByUser = true;
           }
           if (msg.action === 'config') {
-            lastAppliedConfig = {
+            slot.lastAppliedConfig = {
               fps: Number(msg.fps) || 15,
               quality: Number(msg.quality) || 65,
               maxWidth: Number(msg.maxWidth) || 720,
             };
           }
-          if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
-            phoneSocket.send(JSON.stringify(msg));
+          if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN) {
+            slot.phoneSocket.send(JSON.stringify(msg));
+          }
+        } else if (
+          msg.type === 'control-request' ||
+          msg.type === 'control-release' ||
+          msg.type === 'input' ||
+          msg.type === 'android-action'
+        ) {
+          if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN) {
+            slot.phoneSocket.send(JSON.stringify(msg));
           }
         }
       } catch {
@@ -480,7 +595,7 @@ function createMirrorServer(options = {}) {
     });
 
     ws.on('close', () => {
-      viewerSockets.delete(ws);
+      slot.viewerSockets.delete(ws);
     });
   });
 
@@ -495,7 +610,7 @@ function createMirrorServer(options = {}) {
         const localUrl = `http://127.0.0.1:${activePort}`;
         console.log('');
         console.log('==============================================');
-        console.log('  Phone Mirror GUI (LOCAL WI-FI ONLY)');
+        console.log('  Biomechasoft GUI (LOCAL WI-FI, UP TO 4 DEVICES)');
         console.log(`  GUI (this laptop only): ${localUrl}`);
         console.log(`  Phone LAN endpoint:     ws://${active.address}:${activePort}/ws`);
         console.log(`  Allowed subnet mask:    ${active.netmask}`);
@@ -512,21 +627,23 @@ function createMirrorServer(options = {}) {
   function stop() {
     clearInterval(heartbeatInterval);
     return new Promise((resolve) => {
-      stoppedByUser = true;
-      if (phoneSocket && phoneSocket.readyState === WebSocket.OPEN) {
-        try {
-          phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
-        } catch {}
-        try {
-          phoneSocket.close(1000, 'Laptop GUI closed');
-        } catch {}
+      for (const slot of slots) {
+        slot.stoppedByUser = true;
+        if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN) {
+          try {
+            slot.phoneSocket.send(JSON.stringify({ type: 'control', action: 'stop' }));
+          } catch {}
+          try {
+            slot.phoneSocket.close(1000, 'Laptop GUI closed');
+          } catch {}
+        }
+        for (const client of slot.viewerSockets) {
+          try {
+            client.close(1000, 'Server stopping');
+          } catch {}
+        }
+        slot.viewerSockets.clear();
       }
-      for (const client of viewerSockets) {
-        try {
-          client.close(1000, 'Server stopping');
-        } catch {}
-      }
-      viewerSockets.clear();
       wss.close(() => {
         server.close(() => resolve());
       });
@@ -542,7 +659,7 @@ module.exports = { createMirrorServer, isPrivateIPv4, isSameSubnet, isLoopbackIp
 if (require.main === module) {
   const instance = createMirrorServer({ autoOpenBrowser: true });
   instance.start().catch((err) => {
-    console.error('Failed to start Phone Mirror server:', err.message);
+    console.error('Failed to start Biomechasoft server:', err.message);
     process.exit(1);
   });
 }

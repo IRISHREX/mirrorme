@@ -8,45 +8,131 @@
   </head>
   <body>
     <div class="app-shell">
-      <!-- Minimal Top Bar -->
+      <!-- Retro Workstation Top Bar -->
       <header class="topbar">
         <div class="brand">
           <img src="logo.png" alt="Biomechasoft" class="brand-logo" />
-          <h1>Biomechasoft</h1>
+          <h1>BIOMECHASOFT</h1>
           <span id="statusPill" class="status-pill status-idle">
             <span class="dot"></span>
-            <span id="statusText">Ready</span>
+            <span id="statusText">0/4 READY</span>
           </span>
+          <button id="myIdBadge" class="id-chip" title="Click to copy your permanent Device ID">
+            <span id="presenceDot" class="led"></span>
+            <span class="id-chip-label">MY ID</span>
+            <code id="myIdTopText">--- --- ---</code>
+          </button>
         </div>
 
         <div class="top-actions">
+          <div class="layout-switch" role="group" aria-label="Device Grid Layout">
+            <button class="layout-btn active" data-layout="auto" title="Auto layout">AUTO</button>
+            <button class="layout-btn" data-layout="1" title="Single focus">1</button>
+            <button class="layout-btn" data-layout="2" title="2-device split">2</button>
+            <button class="layout-btn" data-layout="4" title="All 4 devices">4</button>
+          </div>
+
+          <button id="manualBtn" class="btn btn-amber btn-sm info-btn" title="Quick Manual (How to Use)">i</button>
           <button id="toggleSidebarBtn" class="btn btn-secondary btn-sm">
-            <span id="toggleSidebarText">Hide Connect</span>
+            <span id="toggleSidebarText">Hide</span>
           </button>
           <button id="settingsBtn" class="btn btn-secondary btn-sm btn-icon" title="Settings">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="3"></circle>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
-            Settings
+            Setup
           </button>
         </div>
       </header>
 
+      <!-- Active Outgoing Share / Remote Control Safety Banner (Shown when THIS PC is being viewed/controlled) -->
+      <div id="sharingBanner" class="sharing-banner hidden">
+        <div class="sharing-banner-left">
+          <span class="led led-live"></span>
+          <span id="sharingBannerText">SHARING SCREEN LIVE</span>
+        </div>
+        <div class="sharing-banner-actions">
+          <button id="senderPttBtn" class="btn btn-amber btn-xs ptt-btn" title="Hold to Talk (Walkie-Talkie Mic)">🎙 Hold Mic</button>
+          <button id="revokeControlBtn" class="btn btn-danger btn-xs hidden">Stop Control</button>
+          <button id="bannerStopShareBtn" class="btn btn-secondary btn-xs">Stop Share</button>
+        </div>
+      </div>
+
       <main class="workspace" id="workspace">
-        <!-- Simple Connect Sidebar -->
+        <!-- Sidebar -->
         <aside class="sidebar" id="sidebar">
+          <div class="slot-selector-card">
+            <div class="slot-selector-header">
+              <span>Device Slot</span>
+              <button id="setupFourBtn" class="btn btn-ghost btn-xs" title="Show all 4 device slots in grid">All 4</button>
+            </div>
+            <div class="slot-pills" id="slotPills">
+              <button class="slot-pill active" data-slot="1"><span class="dot"></span><span>1</span></button>
+              <button class="slot-pill" data-slot="2"><span class="dot"></span><span>2</span></button>
+              <button class="slot-pill" data-slot="3"><span class="dot"></span><span>3</span></button>
+              <button class="slot-pill" data-slot="4"><span class="dot"></span><span>4</span></button>
+            </div>
+          </div>
+
           <div class="mode-tabs" role="tablist">
-            <button class="mode-tab active" data-tab="local" role="tab">Local Wi-Fi</button>
+            <button class="mode-tab active" data-tab="peers" role="tab">Peers</button>
+            <button class="mode-tab" data-tab="local" role="tab">Wi-Fi</button>
             <button class="mode-tab" data-tab="online" role="tab">Online</button>
-            <button class="mode-tab" data-tab="share" role="tab">Share GUI</button>
+            <button class="mode-tab" data-tab="share" role="tab">Share</button>
+          </div>
+
+          <!-- Saved Sessions / Ping -> Allow Tab -->
+          <div id="tabPeers" class="tab-pane">
+            <section class="card">
+              <div class="card-header">
+                <h2>This Workstation</h2>
+                <button id="copyMyIdBtn" class="btn btn-ghost btn-xs">Copy ID</button>
+              </div>
+              <div class="id-card compact">
+                <div class="id-row">
+                  <span class="id-label">ID</span>
+                  <code id="myDeviceId" class="id-value">--- --- ---</code>
+                </div>
+                <div class="rename-row">
+                  <input id="myDeviceNameInput" class="text-input" placeholder="Your PC Name" maxlength="40" />
+                  <button id="saveMyNameBtn" class="btn btn-secondary btn-xs">Save</button>
+                </div>
+              </div>
+              <p class="hint" id="presenceStatusText">Connecting to relay presence…</p>
+            </section>
+
+            <section class="card" style="margin-top:10px;">
+              <div class="card-header">
+                <h2>Ping &amp; Save Peer</h2>
+                <button id="refreshPeersBtn" class="btn btn-ghost btn-xs">Refresh</button>
+              </div>
+              <div class="field">
+                <input id="pingIdInput" class="text-input mono-input" placeholder="9-digit Device ID" inputmode="numeric" />
+              </div>
+              <div class="btn-pair">
+                <input id="pingNameInput" class="text-input" placeholder="Nickname (optional)" maxlength="40" />
+                <button id="pingPeerBtn" class="btn btn-amber btn-sm">Ping</button>
+              </div>
+              <p class="hint">Sends a request. They click <strong>Allow</strong> to share view-only first; then you can request control.</p>
+            </section>
+
+            <section class="card" style="margin-top:10px;">
+              <div class="card-header">
+                <h2>Saved Sessions</h2>
+                <span id="savedCountBadge" class="mini-badge">0</span>
+              </div>
+              <div id="savedPeersList" class="peer-list">
+                <p class="hint" style="margin:0;">No saved peers yet. Ping a Device ID above to save it.</p>
+              </div>
+            </section>
           </div>
 
           <!-- Local Wi-Fi -->
-          <div id="tabLocal" class="tab-pane">
+          <div id="tabLocal" class="tab-pane hidden">
             <section class="card">
               <div class="card-header">
-                <h2>Scan to Mirror</h2>
+                <h2 id="localCardTitle">Scan for Device 1</h2>
                 <button id="regenBtn" class="btn btn-ghost btn-xs">New QR</button>
               </div>
               <div class="qr-frame">
@@ -62,6 +148,8 @@
                   <code id="manualToken" class="mono-val token-ellipsis">—</code>
                 </div>
               </div>
+              <button id="regenAllBtn" class="btn btn-secondary btn-xs" style="width:100%;margin-top:8px;">Refresh All 4 QRs</button>
+              <p class="hint">Scan individual slot QRs, or scan any QR on up to 4 phones to auto-fill free slots.</p>
             </section>
           </div>
 
@@ -69,7 +157,7 @@
           <div id="tabOnline" class="tab-pane hidden">
             <section class="card">
               <div class="card-header">
-                <h2>Online Session</h2>
+                <h2 id="onlineCardTitle">Online — Device 1</h2>
                 <button id="regenOnlineBtn" class="btn btn-ghost btn-xs">New ID</button>
               </div>
               <div class="id-card">
@@ -89,11 +177,16 @@
                 <button id="connectOnlineBtn" class="btn btn-primary btn-sm">Start Online</button>
                 <button id="disconnectOnlineBtn" class="btn btn-secondary btn-sm" disabled>Stop</button>
               </div>
-              <p class="hint">Set Relay URL in <strong>Settings</strong>.</p>
+              <button id="copyShareLinkBtn" class="btn btn-secondary btn-xs" style="width:100%;margin-top:8px;">Copy Browser Share Link</button>
+              <div class="btn-pair-even" style="margin-top:6px;">
+                <button id="connectAllOnlineBtn" class="btn btn-secondary btn-xs">Start All 4</button>
+                <button id="stopAllOnlineBtn" class="btn btn-ghost btn-xs">Stop All 4</button>
+              </div>
+              <p class="hint">Share link works on desktop browsers (view-only, no install).</p>
             </section>
           </div>
 
-          <!-- Share This Laptop (GUI-to-GUI) -->
+          <!-- Manual Share This Laptop (GUI-to-GUI) -->
           <div id="tabShare" class="tab-pane hidden">
             <section class="card">
               <div class="card-header">
@@ -107,11 +200,11 @@
               <div class="field">
                 <label for="shareModeSelect">Mode</label>
                 <select id="shareModeSelect">
-                  <option value="local">Local Wi-Fi</option>
                   <option value="online">Online Relay</option>
+                  <option value="local">Local Wi-Fi</option>
                 </select>
               </div>
-              <div id="shareLocalFields">
+              <div id="shareLocalFields" class="hidden">
                 <div class="field">
                   <input id="targetHostInput" class="text-input" placeholder="Receiver IP (e.g. 192.168.0.105)" />
                 </div>
@@ -120,7 +213,7 @@
                   <input id="targetTokenInput" class="text-input" placeholder="Token" />
                 </div>
               </div>
-              <div id="shareOnlineFields" class="hidden">
+              <div id="shareOnlineFields">
                 <div class="field-grid">
                   <input id="shareCodeInput" class="text-input" placeholder="9-digit ID" />
                   <input id="sharePinInput" class="text-input" placeholder="6-digit PIN" />
@@ -130,39 +223,31 @@
                 <button id="startShareBtn" class="btn btn-primary btn-sm">Start Sharing</button>
                 <button id="stopShareBtn" class="btn btn-danger btn-sm" disabled>Stop</button>
               </div>
-              <p class="hint" id="shareStatusNote">View-only (no remote control).</p>
+              <p class="hint" id="shareStatusNote">View-only until you allow remote control.</p>
             </section>
           </div>
         </aside>
 
-        <!-- Clean Mirror Stage -->
+        <!-- Multi-Device Stage -->
         <section class="stage-panel">
           <div class="stage" id="stage">
-            <div class="empty-state" id="emptyState">
-              <h3 id="emptyTitle">Ready to view</h3>
-              <p id="emptyDesc">Scan the QR code from <strong>Biomechasoft</strong> on your phone to mirror screen & audio.</p>
-            </div>
+            <div class="device-grid layout-1" id="deviceGrid"></div>
 
-            <div class="screen-wrap hidden" id="screenWrap">
-              <canvas id="mirrorCanvas" aria-label="Live screen mirror"></canvas>
-            </div>
-
-            <!-- Reconnect Overlay -->
-            <div class="reconnect-overlay hidden" id="reconnectOverlay" role="alert">
-              <div class="reconnect-card">
-                <h3 id="reconnectTitle">Connection lost</h3>
-                <p id="reconnectReason">Waiting for sender to reconnect…</p>
-                <div class="reconnect-actions">
-                  <button id="retryBtn" class="btn btn-primary btn-sm">Retry</button>
-                  <button id="safeModeBtn" class="btn btn-secondary btn-sm">Safe Mode (720p)</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- Simple Floating Bottom Dock -->
+            <!-- Retro Floating Bottom Dock -->
             <div class="dock" role="toolbar" aria-label="Controls">
-              <button id="rotateBtn" class="dock-btn" disabled title="Rotate 90°">Rotate</button>
-              <button id="landscapeBtn" class="dock-btn" disabled title="Toggle Landscape / Portrait">Landscape</button>
+              <span id="dockDeviceBadge" class="dock-badge">DEV 1</span>
+              <span class="dock-sep"></span>
+              <button id="requestCtrlBtn" class="dock-btn" disabled title="Ask the remote device for control (Android/Windows)">Take Ctrl</button>
+              <span id="androidNavGroup" class="hidden" style="display:inline-flex;align-items:center;gap:2px;">
+                <button id="androidBackBtn" class="dock-btn" title="Android Back">◀</button>
+                <button id="androidHomeBtn" class="dock-btn" title="Android Home">●</button>
+                <button id="androidRecentsBtn" class="dock-btn" title="Android Recents">■</button>
+              </span>
+              <button id="pttBtn" class="dock-btn ptt-btn" disabled title="Hold to Talk (Walkie-Talkie Mic)">🎙 Hold Mic</button>
+              <span class="dock-sep"></span>
+              <button id="rotateBtn" class="dock-btn" disabled title="Rotate 90°">Rot</button>
+              <button id="landscapeBtn" class="dock-btn active" disabled title="Cycle Landscape: Auto → 16:9 → Full">Land: Auto</button>
+              <button id="fillModeBtn" class="dock-btn" disabled title="Toggle Fit vs Fill">Fit</button>
               <span class="dock-sep"></span>
               <button id="zoomOutBtn" class="dock-btn" disabled title="Zoom Out">−</button>
               <span id="zoomVal" class="zoom-label">100%</span>
@@ -172,9 +257,9 @@
               <button id="shotBtn" class="dock-btn" disabled>Shot</button>
               <button id="recordBtn" class="dock-btn" disabled>
                 <span class="rec-dot"></span>
-                <span id="recordText">Record</span>
+                <span id="recordText">Rec</span>
               </button>
-              <button id="fullscreenBtn" class="dock-btn" disabled>Full</button>
+              <button id="fullscreenBtn" class="dock-btn" title="Fullscreen Stage">Full</button>
               <span class="dock-sep"></span>
               <button id="stopBtn" class="dock-btn dock-danger" disabled>Stop</button>
             </div>
@@ -183,11 +268,105 @@
       </main>
     </div>
 
+    <!-- Incoming Ping Consent Modal -->
+    <div id="pingModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Incoming Connection Request">
+      <div class="modal-card consent-card">
+        <div class="modal-header">
+          <h2>Incoming Connection Request</h2>
+          <span id="pingCountdown" class="mini-badge">30s</span>
+        </div>
+        <div class="modal-body">
+          <p class="consent-text">
+            <strong id="pingFromName">A teammate</strong> (<code id="pingFromId">—</code>) wants to <strong>view your screen</strong>.
+          </p>
+          <p class="hint" style="margin:0 0 12px;">Your screen will start <strong>view-only</strong>. You can deny or stop sharing anytime.</p>
+          <div class="btn-pair-even">
+            <button id="allowPingBtn" class="btn btn-success btn-sm">Allow View</button>
+            <button id="denyPingBtn" class="btn btn-danger btn-sm">Deny</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Incoming Remote Control Consent Modal -->
+    <div id="controlModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Remote Control Request">
+      <div class="modal-card consent-card consent-danger">
+        <div class="modal-header">
+          <h2>Remote Control Request</h2>
+          <span id="ctrlCountdown" class="mini-badge">30s</span>
+        </div>
+        <div class="modal-body">
+          <p class="consent-text">
+            <strong id="ctrlFromName">Your helper</strong> is asking to control your <strong>mouse &amp; keyboard</strong>.
+          </p>
+          <p class="hint" style="margin:0 0 12px;">Press <strong>Ctrl+Alt+Shift+Q</strong> or click <strong>Stop Control</strong> to revoke instantly.</p>
+          <div class="btn-pair-even">
+            <button id="allowCtrlBtn" class="btn btn-amber btn-sm">Allow Control</button>
+            <button id="denyCtrlBtn" class="btn btn-danger btn-sm">Deny</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Built-in Manual Modal (Info Button `i`) -->
+    <div id="manualModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Biomechasoft Manual">
+      <div class="modal-card manual-modal">
+        <div class="modal-header">
+          <h2>Biomechasoft Quick Manual</h2>
+          <button id="closeManualBtn" class="btn btn-ghost btn-xs icon-only">✕</button>
+        </div>
+        <div class="modal-body manual-body">
+          <div class="manual-step">
+            <span class="step-num">1</span>
+            <div>
+              <strong>Saved Sessions &amp; Direct Ping (GUI → GUI)</strong>
+              <p>Open the <strong>Peers</strong> tab to see your permanent 9-digit Device ID. Enter a teammate's ID and click <strong>Ping</strong> to save them and send a request. They click <strong>Allow View</strong>, and their screen opens view-only.</p>
+            </div>
+          </div>
+          <div class="manual-step">
+            <span class="step-num">2</span>
+            <div>
+              <strong>Consent-Based Remote Control (Windows)</strong>
+              <p>Once viewing another GUI, click <strong>Take Ctrl</strong> in the bottom dock. The other PC sees an <strong>Allow Control / Deny</strong> prompt. Control lasts strictly until revoked via <strong>Stop Control</strong>, disconnect, or the panic hotkey <code>Ctrl+Alt+Shift+Q</code>.</p>
+            </div>
+          </div>
+          <div class="manual-step">
+            <span class="step-num">3</span>
+            <div>
+              <strong>Walkie-Talkie Mic (Zero-Lag Voice)</strong>
+              <p>Press and hold <strong>Hold Mic</strong> to speak over the same connection — release to listen. Uses compact 16 kHz mono packets only while held, so there are no extra connections, no echo, and minimal bandwidth.</p>
+            </div>
+          </div>
+          <div class="manual-step">
+            <span class="step-num">4</span>
+            <div>
+              <strong>Mirror Up to 4 Phones (Local Wi-Fi)</strong>
+              <p>Click <strong>All 4</strong> to show 4 QR setup cards at once, or open the <strong>Wi-Fi</strong> tab. Scan any QR from the Biomechasoft Android app to connect up to 4 phones simultaneously.</p>
+            </div>
+          </div>
+          <div class="manual-step">
+            <span class="step-num">5</span>
+            <div>
+              <strong>Landscape Video Mode</strong>
+              <p><strong>Land: Auto</strong> automatically crops black bars from landscape videos inside portrait phone streams. Click it to cycle <code>Auto → 16:9 → Full</code>, use <strong>Fit / Fill</strong> for edge-to-edge scaling, or <strong>Rot</strong> for sideways video.</p>
+            </div>
+          </div>
+          <div class="manual-step">
+            <span class="step-num">6</span>
+            <div>
+              <strong>Zero-Install Browser Share Link</strong>
+              <p>In the <strong>Online</strong> tab, click <strong>Copy Browser Share Link</strong> and send it to anyone on a laptop/desktop browser to view their screen with no app install.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Settings Modal -->
     <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Settings">
       <div class="modal-card">
         <div class="modal-header">
-          <h2>Settings</h2>
+          <h2 id="settingsTitle">Settings — Device 1</h2>
           <button id="closeSettingsBtn" class="btn btn-ghost btn-xs icon-only">✕</button>
         </div>
 
@@ -255,9 +434,10 @@
           </div>
 
           <div class="btn-pair">
-            <button id="applyConfigBtn" class="btn btn-primary btn-sm" disabled>Apply to Sender</button>
-            <button id="copyManualBtn" class="btn btn-secondary btn-sm">Copy Pairing JSON</button>
+            <button id="applyConfigBtn" class="btn btn-primary btn-sm" disabled>Apply to Device</button>
+            <button id="applyAllConfigBtn" class="btn btn-secondary btn-sm" disabled>Apply All</button>
           </div>
+          <button id="copyManualBtn" class="btn btn-ghost btn-xs" style="width:100%;margin-top:6px;">Copy Selected Pairing JSON</button>
         </div>
       </div>
     </div>

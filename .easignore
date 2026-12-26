@@ -1,0 +1,10 @@
+releases/
+laptop-gui/
+relay-server/
+mobile-app/
+node_modules/
+mobile-app-control/node_modules/
+*.msi
+*.apk
+*.exe
+*.zip
