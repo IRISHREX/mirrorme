@@ -1,0 +1,54 @@
+# MEMORY.md — Biomechasoft Rolling Work Log (Max 500 Lines)
+
+> **Rule:** Strictly keep this file at **≤ 500 lines**. Whenever adding new entries would exceed 500 lines, delete the oldest log lines from the top of the **Log** section first.
+
+---
+
+## Log
+
+### 2026-12-25 22:51–23:15 IST — Landscape Video Fix & 4-Device Desktop GUI
+- Located target installers folder (`Biomechasoft-Installers`) containing `Biomechasoft-Setup-1.0.0.msi` and `biomechasoft.apk`; extracted editable desktop GUI source from installed `app.asar` into `desktop-gui/`.
+- Compared old `Phone Mirror` vs `Biomechasoft` `app.js` and verified Android `biomechasoft.apk` (read-only) sends portrait `VirtualDisplay` frames that letterbox landscape video with black top/bottom bars.
+- Rewrote `desktop-gui/server.js` for 4 independent concurrent device slots (`MAX_DEVICES = 4`), unique slot tokens, per-slot `/ws?role=viewer&slot=1..4`, auto-slot assignment when multiple phones scan the same QR, and close code `4004` when full. Fixed `requestedPort` handling for `port: 0`.
+- Rewrote `desktop-gui/public/index.html`, `styles.css`, and `app.js` with:
+  - Auto landscape letterbox/pillarbox detection (`detectLandscapeCandidate` + `updateSlotAutoCrop`) with dark-scene hysteresis, plus `Land: Auto → 16:9 → Full`, `Fit / Fill`, and independent `Rot` (90°).
+  - 4-device grid (`Auto / 1 / 2 / 4`), **Show All 4** QR setup cards, **Start All 4 / Stop All 4** Online sessions, and per-tile audio/landscape/focus/disconnect controls.
+  - Caught & fixed `showSlotMirror()` not calling `syncDockAndSettings()` via headless Edge CDP screenshot inspection.
+- Generated multi-size `build/icon.ico` from `public/logo.png`, built `Biomechasoft-Setup-1.0.0.msi` with `electron-builder --win msi`, installed via `msiexec /qn`, and verified live `/api/session` (`maxDevices=4, slots=4`).
+
+### 2026-12-26 09:27–09:46 IST — Zero-Install Browser Share Link (`/share`) & Render Deploy
+- Explained browser capability limits: desktop browsers support `getDisplayMedia()` (with mandatory native prompt), mobile browsers block system screen capture.
+- Built `relay-server/public/share.html`, `share.css`, and `share.js` (auto-reads `?code=&pin=`, JPEG streaming + optional `'A' 'U'` audio, responds to `config`/`stop`, shows friendly message for mobile/4001/4004).
+- Added **Copy Browser Share Link** button to Desktop GUI **Online** tab, rebuilt & reinstalled MSI (`hasCopyShareLinkBtn=True`).
+- Inspected Render dashboard (`biomechasoft-relay`), found repo `https://github.com/IRISHREX/mirrorme` branch `biomechasoft`, root `relay-server`, health check `/health`.
+- Cloned repo, preserved existing pure-Node `http` + `ws` `relay-server/server.js`, added static routes for `/share`, `/share.css`, `/share.js`, pushed commit `59a767a`.
+- Confirmed Render deploy `dep-dcnju42vcj2c73dv9lc0` went **Live**; verified HTTP 200 on `/health`, `/share`, `/share.css`, `/share.js`.
+
+### 2026-12-26 09:50–10:16 IST — Retro GUI, Saved Sessions, Ping → Allow, Windows Remote Control & Walkie-Talkie
+- Extended `mirrorme_repo/relay-server/server.js` with persistent presence registry (`/relay?role=register`), `check-presence`, `ping-peer`, `ping-response`, `rename`, and viewer → sender `'A' 'U'` walkie-talkie binary audio forwarding (blocking non-`'A' 'U'` binary).
+- Updated `desktop-gui/electron-main.js` and `preload.js` with persistent 9-digit Device ID + token + saved peers store (`userData/biomechasoft-peers.json`), `window:focus`, global panic hotkey `Ctrl+Alt+Shift+Q`, and consent-gated persistent PowerShell/C# Win32 `SendInput` helper (`user32.dll`).
+- Restyled `desktop-gui/public/index.html`, `styles.css`, and `app.js` in a dark slate-and-amber **Retro Workstation** theme with:
+  - **Peers** tab (My Workstation ID/name, Ping & Save Peer, Saved Sessions with live online LEDs).
+  - Incoming **Ping (Allow View / Deny)** and **Control (Allow Control / Deny)** 30s consent modals.
+  - Red **REMOTE CONTROL ACTIVE** banner with **Stop Control** button.
+  - Bidirectional **Hold Mic** push-to-talk walkie-talkie (16 kHz mono PCM16LE over existing WebSocket).
+  - Built-in **Quick Manual** modal (`i` button). Caught & fixed `.manual-step strong` breaking inline `<strong>` tags via Edge CDP screenshot inspection.
+- Tested presence, ping, ping-response, and `'A' 'U'` audio forwarding end-to-end; pushed relay commit `bc569de` and triggered Render manual deploy (`dep-dcnk6559fdbs73e95s4g`), verified `/health` returned `onlineDevices: 0`.
+- Rebuilt & silently installed MSI (`maxDevices=4, manual=True, ping=True, ctrl=True, ptt=True`).
+- Pushed updated `releases/Biomechasoft-Setup-1.0.0.msi` (92.94 MB) to `origin biomechasoft` as commit `26305bc`.
+
+### 2026-12-26 20:20–20:33 IST — Android Consent-Based `AccessibilityService` App, GUI Local Control Fix & EAS Build
+- Kept view-only `mobile-app/` (`com.biomechasoft.app`) and `releases/biomechasoft.apk` completely untouched.
+- Created separate `mobile-app-control/` (`com.biomechasoft.control`, **Biomechasoft Control**) with:
+  - `BiomechasoftAccessibilityService.kt` (consent-gated tap/long-press/swipe/scroll, Back/Home/Recents/Notifications, `ACTION_SET_TEXT`; `onAccessibilityEvent` is a no-op).
+  - Updated `ScreenMirrorService.kt` (`controlAllowed` gate, `control-request`/`control-release`/`input`/`android-action` routing, notification **Stop Control** action).
+  - Updated `ScreenMirrorModule.kt` and `src/index.ts` with `isAccessibilityEnabled`, `openAccessibilitySettings`, `setRemoteControlAllowed`, `isRemoteControlAllowed`, and control events.
+  - Updated `App.tsx` with Accessibility setup card (including Android 13+ restricted settings note), **Allow Control / Deny** prompt, and red **Stop Ctrl** banner.
+  - Added `ANDROID_REMOTE_CONTROL.md`. Validated JSON/XML configs and pushed commit `5c31f39`.
+- Caught & fixed missing Local Wi-Fi control forwarding in `desktop-gui/server.js` (`control-request`, `control-release`, `control-response`, `control-revoked`, `input`, `android-action`, `'A' 'U'` audio) and enabled **Take Ctrl** for Local Wi-Fi + added Android **Back / Home / Recents** nav buttons in dock.
+- Rebuilt & installed MSI (`maxDevices=4, androidNav=True, back=True`).
+- Linked Expo project `@irishh/biomechasoft-control` (`2310abca-d839-48b3-a3da-424476f2942a`), passed `npx tsc --noEmit`, added `.easignore`, staged clean copy without `.git/` binaries (3.3 MB upload in 12s), and queued EAS APK build (`9b8dcbcc-3a30-439e-a3a7-ffdf130ddd41`).
+- Pushed commit `84ce669` to `IRISHREX/mirrorme` (`biomechasoft` branch).
+
+### 2026-12-26 20:33 IST — Project Docs (`AGENT.md`, `MEMORY.md`, `TASK.md`)
+- Created `AGENT.md` (rules, code map, Mermaid DFD, Git/Render/Expo info, protocols, commands), `MEMORY.md` (rolling 500-line log), and `TASK.md` (one-liner task tracker with date/time and state).
