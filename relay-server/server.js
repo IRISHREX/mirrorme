@@ -14,7 +14,9 @@ const STATIC_ROUTES = {
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_SESSIONS = 500;
+const MAX_PRESENCE = 2000;
 const sessions = new Map(); // code -> { pin, viewer, sender, createdAt, senderDevice }
+const presence = new Map(); // deviceId -> { ws, token, name, connectedAt }
 
 function normalizeCode(raw) {
   return String(raw || '').replace(/\D/g, '').slice(0, 12);
@@ -37,6 +39,7 @@ const server = http.createServer((req, res) => {
         service: 'Biomechasoft Relay Server',
         status: 'ok',
         activeSessions: sessions.size,
+        onlineDevices: presence.size,
       })
     );
     return;
@@ -99,7 +102,103 @@ wss.on('connection', (ws, req) => {
   } catch {}
 
   const url = new URL(req.url, `http://localhost:${PORT}`);
-  const role = url.searchParams.get('role'); // 'viewer' | 'sender'
+  const role = url.searchParams.get('role'); // 'viewer' | 'sender' | 'register'
+
+  // Persistent GUI-to-GUI presence registration & Ping -> Allow signaling
+  if (role === 'register') {
+    const deviceId = normalizeCode(url.searchParams.get('deviceId'));
+    const token = String(url.searchParams.get('token') || '').trim();
+    const name = String(url.searchParams.get('name') || 'Biomechasoft GUI').slice(0, 60);
+
+    if (deviceId.length < 6 || token.length < 8) {
+      ws.close(4000, 'deviceId (min 6 digits) and token (min 8 chars) are required.');
+      return;
+    }
+
+    const existing = presence.get(deviceId);
+    if (existing) {
+      if (!safeEqual(existing.token, token)) {
+        ws.close(4001, 'Device ID already registered with a different token.');
+        return;
+      }
+      if (existing.ws && existing.ws !== ws && existing.ws.readyState === WebSocket.OPEN) {
+        try { existing.ws.close(1000, 'Replaced by new connection'); } catch {}
+      }
+    } else if (presence.size >= MAX_PRESENCE) {
+      ws.close(4008, 'Presence registry full.');
+      return;
+    }
+
+    presence.set(deviceId, { ws, token, name, connectedAt: Date.now() });
+    ws.send(JSON.stringify({ type: 'registered', deviceId, name }));
+
+    ws.on('message', (data, isBinary) => {
+      ws._missedPongs = 0;
+      if (isBinary) return;
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'check-presence' && Array.isArray(msg.deviceIds)) {
+          const statuses = {};
+          for (const rawId of msg.deviceIds.slice(0, 100)) {
+            const id = normalizeCode(rawId);
+            const entry = presence.get(id);
+            const online = Boolean(entry && entry.ws && entry.ws.readyState === WebSocket.OPEN);
+            statuses[id] = { online, name: online ? entry.name : null };
+          }
+          ws.send(JSON.stringify({ type: 'presence-status', statuses }));
+        } else if (msg.type === 'rename') {
+          const entry = presence.get(deviceId);
+          if (entry && typeof msg.name === 'string') {
+            entry.name = msg.name.trim().slice(0, 60) || entry.name;
+          }
+        } else if (msg.type === 'ping-peer') {
+          const targetId = normalizeCode(msg.targetId);
+          const target = presence.get(targetId);
+          if (!target || !target.ws || target.ws.readyState !== WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping-failed', targetId, reason: 'Device is offline.' }));
+            return;
+          }
+          const senderEntry = presence.get(deviceId);
+          target.ws.send(
+            JSON.stringify({
+              type: 'incoming-ping',
+              fromId: deviceId,
+              fromName: String(msg.fromName || senderEntry?.name || 'Biomechasoft GUI').slice(0, 60),
+              code: normalizeCode(msg.code),
+              pin: String(msg.pin || '').trim().slice(0, 16),
+            })
+          );
+          ws.send(JSON.stringify({ type: 'ping-sent', targetId, targetName: target.name }));
+        } else if (msg.type === 'ping-response') {
+          const targetId = normalizeCode(msg.targetId);
+          const target = presence.get(targetId);
+          if (target && target.ws && target.ws.readyState === WebSocket.OPEN) {
+            const senderEntry = presence.get(deviceId);
+            target.ws.send(
+              JSON.stringify({
+                type: 'ping-response',
+                fromId: deviceId,
+                fromName: String(msg.fromName || senderEntry?.name || 'Biomechasoft GUI').slice(0, 60),
+                code: normalizeCode(msg.code),
+                accepted: Boolean(msg.accepted),
+              })
+            );
+          }
+        }
+      } catch {
+        // Ignore malformed JSON
+      }
+    });
+
+    ws.on('close', () => {
+      const entry = presence.get(deviceId);
+      if (entry && entry.ws === ws) {
+        presence.delete(deviceId);
+      }
+    });
+    return;
+  }
+
   const code = normalizeCode(url.searchParams.get('code'));
   const pin = String(url.searchParams.get('pin') || '').trim();
   const device = String(url.searchParams.get('device') || 'Remote Device').slice(0, 60);
@@ -140,11 +239,17 @@ wss.on('connection', (ws, req) => {
 
     ws.on('message', (data, isBinary) => {
       ws._missedPongs = 0;
-      if (isBinary) return; // View-only: viewers only send JSON control messages (stop/pause/config)
       const s = sessions.get(code);
-      if (s?.sender && s.sender.readyState === WebSocket.OPEN) {
-        s.sender.send(data.toString());
+      if (!s?.sender || s.sender.readyState !== WebSocket.OPEN) return;
+      if (isBinary) {
+        // Allow only 'A' 'U' walkie-talkie PCM16LE audio packets from viewer -> sender
+        const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+        if (buf.length > 7 && buf[0] === 0x41 && buf[1] === 0x55 && s.sender.bufferedAmount < 1024 * 1024) {
+          s.sender.send(buf, { binary: true });
+        }
+        return;
       }
+      s.sender.send(data.toString());
     });
 
     ws.on('close', () => {
