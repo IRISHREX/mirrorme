@@ -50,5 +50,6 @@
 - Linked Expo project `@irishh/biomechasoft-control` (`2310abca-d839-48b3-a3da-424476f2942a`), passed `npx tsc --noEmit`, added `.easignore`, staged clean copy without `.git/` binaries (3.3 MB upload in 12s), and queued EAS APK build (`9b8dcbcc-3a30-439e-a3a7-ffdf130ddd41`).
 - Pushed commit `84ce669` to `IRISHREX/mirrorme` (`biomechasoft` branch).
 
-### 2026-12-26 20:33 IST — Project Docs (`AGENT.md`, `MEMORY.md`, `TASK.md`)
+### 2026-12-26 20:33–21:14 IST — Project Docs & Biomechasoft Control APK Download
 - Created `AGENT.md` (rules, code map, Mermaid DFD, Git/Render/Expo info, protocols, commands), `MEMORY.md` (rolling 500-line log), and `TASK.md` (one-liner task tracker with date/time and state).
+- Fixed `ScreenMirrorModule.kt:193` (`return@AsyncFunction` type mismatch in `openAccessibilitySettings`, commit `ddc7dc7`), rebuilt on EAS (`5ec125f2-7e08-4f7f-80ef-2c517e95d694`, `FINISHED`), and downloaded `biomechasoft-control.apk` (`85.37 MB`) to `Biomechasoft-Installers\biomechasoft-control.apk`.
