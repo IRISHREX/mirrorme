@@ -14,5 +14,6 @@
 - 2026-12-26 20:25 IST | completed | Create mobile-app-control/ with consent-based AccessibilityService keeping mobile-app/ untouched (5c31f39)
 - 2026-12-26 20:28 IST | completed | Write ANDROID_REMOTE_CONTROL.md covering both Android apps, consent model, and Android 13+ setup
 - 2026-12-26 20:31 IST | completed | Fix Local Wi-Fi control forwarding in server.js, add Android Back/Home/Recents nav buttons, reinstall MSI (84ce669)
-- 2026-12-26 20:33 IST | ongoing | Build Biomechasoft Control Android APK on EAS (builds/9b8dcbcc-3a30-439e-a3a7-ffdf130ddd41)
+- 2026-12-26 20:33 IST | completed | Build #1 Biomechasoft Control APK errored on Kotlin return type (builds/9b8dcbcc-3a30-439e-a3a7-ffdf130ddd41)
+- 2026-12-26 20:54 IST | ongoing | Fix ScreenMirrorModule.kt:193 & rebuild Biomechasoft Control APK (builds/5ec125f2-7e08-4f7f-80ef-2c517e95d694)
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)
