@@ -1,6 +1,16 @@
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer, WebSocket } = require('ws');
+
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const STATIC_ROUTES = {
+  '/share': { file: 'share.html', type: 'text/html; charset=utf-8' },
+  '/share.html': { file: 'share.html', type: 'text/html; charset=utf-8' },
+  '/share.css': { file: 'share.css', type: 'text/css; charset=utf-8' },
+  '/share.js': { file: 'share.js', type: 'application/javascript; charset=utf-8' },
+};
 
 const PORT = Number(process.env.PORT) || 8080;
 const MAX_SESSIONS = 500;
@@ -17,7 +27,10 @@ function safeEqual(a, b) {
 }
 
 const server = http.createServer((req, res) => {
-  if (req.url === '/health' || req.url === '/') {
+  const reqUrl = new URL(req.url || '/', `http://localhost:${PORT}`);
+  const pathname = reqUrl.pathname;
+
+  if (pathname === '/health' || pathname === '/') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
@@ -28,6 +41,25 @@ const server = http.createServer((req, res) => {
     );
     return;
   }
+
+  const staticEntry = STATIC_ROUTES[pathname];
+  if (staticEntry) {
+    fs.readFile(path.join(PUBLIC_DIR, staticEntry.file), (err, data) => {
+      if (err) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': staticEntry.type,
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
+      res.end(data);
+    });
+    return;
+  }
+
   res.writeHead(404);
   res.end('Not found');
 });

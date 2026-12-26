@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Biomechasoft — Share Screen</title>
+    <link rel="stylesheet" href="share.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <div class="card">
+        <header class="header">
+          <div class="brand">
+            <div class="logo-dot"></div>
+            <div>
+              <h1>Biomechasoft</h1>
+              <p class="subtitle">Zero-install view-only screen sharing</p>
+            </div>
+          </div>
+          <span id="statusPill" class="pill pill-idle">
+            <span class="dot"></span>
+            <span id="statusText">Ready</span>
+          </span>
+        </header>
+
+        <div id="unsupportedBanner" class="banner banner-warn hidden">
+          <strong>Desktop browser required:</strong> This browser does not support full-screen sharing (mobile browsers block system screen capture). Open this link on a laptop/desktop Chrome, Edge, Firefox, or Safari browser — or use the Biomechasoft Android app on phones.
+        </div>
+
+        <section id="sessionInfo" class="session-box">
+          <div class="field-grid">
+            <div class="field">
+              <label for="codeInput">Session ID</label>
+              <input id="codeInput" type="text" inputmode="numeric" placeholder="9-digit ID" autocomplete="off" />
+            </div>
+            <div class="field">
+              <label for="pinInput">PIN</label>
+              <input id="pinInput" type="text" inputmode="numeric" placeholder="6-digit PIN" autocomplete="off" />
+            </div>
+          </div>
+          <div class="field-grid">
+            <div class="field">
+              <label for="nameInput">Your Device Name</label>
+              <input id="nameInput" type="text" placeholder="Browser Screen" maxlength="48" />
+            </div>
+            <div class="field">
+              <label for="presetSelect">Quality</label>
+              <select id="presetSelect">
+                <option value="fast">Fast (540p · 20 fps)</option>
+                <option value="balanced" selected>Balanced (720p · 15 fps)</option>
+                <option value="hd">Safe HD (1080p · 12 fps)</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <div id="previewWrap" class="preview-wrap hidden">
+          <video id="previewVideo" autoplay muted playsinline></video>
+          <div class="preview-meta">
+            <span id="metaRes">— × —</span>
+            <span id="metaFps">0 fps</span>
+            <span id="metaAudio">Audio: OFF</span>
+          </div>
+        </div>
+
+        <div class="actions">
+          <button id="startBtn" class="btn btn-primary">Share My Screen</button>
+          <button id="stopBtn" class="btn btn-danger hidden">Stop Sharing</button>
+        </div>
+
+        <p id="messageText" class="hint">
+          Your browser will ask you to choose a <strong>Tab</strong>, <strong>Window</strong>, or <strong>Entire Screen</strong>. Sharing is strictly view-only (no remote control).
+        </p>
+      </div>
+    </main>
+    <script src="share.js"></script>
+  </body>
+</html>
