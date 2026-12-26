@@ -189,12 +189,13 @@ class ScreenMirrorModule : Module() {
     }
 
     AsyncFunction("openAccessibilitySettings") {
-      val activity = appContext.currentActivity
-      val context = activity ?: appContext.reactContext ?: return@AsyncFunction
-      val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      val context = appContext.currentActivity ?: appContext.reactContext
+      if (context != null) {
+        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
       }
-      context.startActivity(intent)
     }
 
     AsyncFunction("setRemoteControlAllowed") { allowed: Boolean, reason: String? ->
