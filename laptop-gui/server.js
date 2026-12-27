@@ -104,6 +104,9 @@ function createDeviceSlot(id) {
     lastDisconnectUnexpected: false,
     stoppedByUser: false,
     lastAppliedConfig: null,
+    lastFrameBuffer: null,
+    lastFrameAt: 0,
+    controlAllowed: false,
     viewerSockets: new Set(),
   };
 }
@@ -114,6 +117,9 @@ function createMirrorServer(options = {}) {
 
   let activePort = requestedPort;
   let selectedHost = null;
+  let lanShareToken = options.lanShareToken || generateToken();
+  let lanShareSender = null;
+  const lanShareViewers = new Set();
   const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => createDeviceSlot(idx + 1));
 
   function getSlot(slotId) {
@@ -312,6 +318,165 @@ function createMirrorServer(options = {}) {
     res.json({ ok: true, slot: slot.id, token: slot.token });
   });
 
+  // Persistent LAN PC Share session (so phones can view/control this laptop over Local Wi-Fi)
+  app.get('/api/share-session', async (_req, res) => {
+    try {
+      const active = getActiveInterface();
+      const payload = {
+        v: 1,
+        mode: 'lan-pc',
+        host: active.address,
+        port: activePort,
+        token: lanShareToken,
+        name: os.hostname(),
+      };
+      const qrDataUrl = await QRCode.toDataURL(JSON.stringify(payload), {
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      res.json({
+        payload,
+        qrDataUrl,
+        viewerCount: lanShareViewers.size,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/share-session/regenerate', (_req, res) => {
+    lanShareToken = generateToken();
+    if (typeof options.onLanShareTokenChange === 'function') {
+      try { options.onLanShareTokenChange(lanShareToken); } catch {}
+    }
+    for (const v of lanShareViewers) {
+      try { v.close(1000, 'LAN share token regenerated'); } catch {}
+    }
+    lanShareViewers.clear();
+    res.json({ ok: true, token: lanShareToken });
+  });
+
+  // --- Loopback-only AI Connector API (Strictly consent-gated by phone Allow Control) ---
+  app.get('/api/ai/status', (_req, res) => {
+    res.json({
+      ok: true,
+      maxDevices: MAX_DEVICES,
+      slots: slots.map((s) => ({
+        id: s.id,
+        connected: Boolean(s.phoneSocket && s.phoneSocket.readyState === WebSocket.OPEN),
+        device: s.phoneInfo?.device || null,
+        ip: s.phoneInfo?.ip || null,
+        state: s.phoneState,
+        width: s.phoneInfo?.width || null,
+        height: s.phoneInfo?.height || null,
+        hasFrame: Boolean(s.lastFrameBuffer),
+        lastFrameAt: s.lastFrameAt,
+        controlAllowed: Boolean(s.controlAllowed),
+      })),
+    });
+  });
+
+  app.get('/api/ai/frame', (req, res) => {
+    const slot = getSlot(req.query.slot || 1);
+    if (!slot.lastFrameBuffer) {
+      res.status(404).json({ error: `No video frame yet for slot ${slot.id}` });
+      return;
+    }
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(slot.lastFrameBuffer);
+  });
+
+  app.post('/api/ai/action', (req, res) => {
+    const body = req.body || {};
+    const slot = getSlot(body.slot || 1);
+    const action = String(body.action || '').trim();
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    const sendPhone = (obj) => slot.phoneSocket.send(JSON.stringify(obj));
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+
+    if (action === 'request-control') {
+      sendPhone({ type: 'control-request', fromName: String(body.fromName || 'AI Assistant').slice(0, 48) });
+      res.json({ ok: true, status: 'control-requested', slot: slot.id });
+      return;
+    }
+    if (action === 'release-control') {
+      slot.controlAllowed = false;
+      sendPhone({ type: 'control-release' });
+      res.json({ ok: true, status: 'control-released', slot: slot.id });
+      return;
+    }
+
+    if (!slot.controlAllowed) {
+      res.status(403).json({
+        error: `Control is NOT granted yet on slot ${slot.id}. Send action "request-control" and have the user tap Allow Control on the phone.`,
+      });
+      return;
+    }
+
+    if (action === 'tap') {
+      const x = clamp01(body.x ?? 0.5);
+      const y = clamp01(body.y ?? 0.5);
+      sendPhone({ type: 'input', evt: { t: 'down', b: 'left', x, y } });
+      setTimeout(() => {
+        if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN && slot.controlAllowed) {
+          sendPhone({ type: 'input', evt: { t: 'up', b: 'left', x, y } });
+        }
+      }, 65);
+      res.json({ ok: true, action: 'tap', x, y, slot: slot.id });
+      return;
+    }
+    if (action === 'swipe') {
+      const x1 = clamp01(body.x1 ?? 0.5);
+      const y1 = clamp01(body.y1 ?? 0.75);
+      const x2 = clamp01(body.x2 ?? 0.5);
+      const y2 = clamp01(body.y2 ?? 0.25);
+      sendPhone({ type: 'input', evt: { t: 'down', b: 'left', x: x1, y: y1 } });
+      setTimeout(() => {
+        if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN && slot.controlAllowed) {
+          sendPhone({ type: 'input', evt: { t: 'up', b: 'left', x: x2, y: y2 } });
+        }
+      }, 220);
+      res.json({ ok: true, action: 'swipe', x1, y1, x2, y2, slot: slot.id });
+      return;
+    }
+    if (action === 'scroll') {
+      const d = body.direction === 'up' ? 180 : -180;
+      sendPhone({ type: 'input', evt: { t: 'wheel', d } });
+      res.json({ ok: true, action: 'scroll', direction: d > 0 ? 'up' : 'down', slot: slot.id });
+      return;
+    }
+    if (action === 'back' || action === 'home' || action === 'recents' || action === 'notifications') {
+      sendPhone({ type: 'android-action', global: action });
+      res.json({ ok: true, action, slot: slot.id });
+      return;
+    }
+    if (action === 'text') {
+      const text = String(body.text || '');
+      sendPhone({ type: 'android-action', text });
+      res.json({ ok: true, action: 'text', length: text.length, slot: slot.id });
+      return;
+    }
+    if (action === 'key') {
+      const key = String(body.key || '');
+      if (!key) {
+        res.status(400).json({ error: 'Missing key' });
+        return;
+      }
+      sendPhone({ type: 'input', evt: { t: 'key', k: key, down: true } });
+      sendPhone({ type: 'input', evt: { t: 'key', k: key, down: false } });
+      res.json({ ok: true, action: 'key', key, slot: slot.id });
+      return;
+    }
+
+    res.status(400).json({ error: `Unknown action: ${action}` });
+  });
+
   const server = http.createServer(app);
   // Disable perMessageDeflate for binary JPEG frames: huge CPU & latency win in HD mode
   const wss = new WebSocketServer({
@@ -358,6 +523,77 @@ function createMirrorServer(options = {}) {
     const url = new URL(req.url, `http://127.0.0.1:${activePort}`);
     const role = url.searchParams.get('role') || 'viewer';
     const token = url.searchParams.get('token') || '';
+
+    // LAN PC Share: Laptop GUI sends frames (loopback-only) -> trusted phone views/controls on same Wi-Fi
+    if (role === 'lan-sender') {
+      if (!isLoopbackIp(remoteIp) || !tokensEqual(lanShareToken, token)) {
+        ws.close(4003, 'Forbidden: LAN sender is loopback-only.');
+        return;
+      }
+      if (lanShareSender && lanShareSender !== ws && lanShareSender.readyState === WebSocket.OPEN) {
+        try { lanShareSender.close(1000, 'Replaced'); } catch {}
+      }
+      lanShareSender = ws;
+      ws.on('message', (data, isBinary) => {
+        ws._missedPongs = 0;
+        for (const viewer of lanShareViewers) {
+          if (viewer.readyState !== WebSocket.OPEN) continue;
+          if (isBinary) {
+            if (viewer.bufferedAmount < 4 * 1024 * 1024) viewer.send(data, { binary: true });
+          } else {
+            viewer.send(data.toString());
+          }
+        }
+      });
+      ws.on('close', () => {
+        if (lanShareSender === ws) {
+          lanShareSender = null;
+          for (const viewer of lanShareViewers) {
+            if (viewer.readyState === WebSocket.OPEN) {
+              viewer.send(JSON.stringify({ type: 'phone-disconnected', reason: 'Laptop stopped sharing' }));
+            }
+          }
+        }
+      });
+      return;
+    }
+
+    if (role === 'lan-viewer') {
+      if (!isAllowedPhoneIp(remoteIp)) {
+        ws.close(4003, 'Blocked: Only devices on the same local Wi-Fi network are allowed.');
+        return;
+      }
+      if (!tokensEqual(lanShareToken, token)) {
+        ws.close(4001, 'Invalid LAN share token.');
+        return;
+      }
+      const viewerDevice = url.searchParams.get('device') || 'Phone';
+      lanShareViewers.add(ws);
+      ws.send(JSON.stringify({ type: 'relay-ready', mode: 'lan-pc' }));
+      if (lanShareSender && lanShareSender.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'phone-connected', device: os.hostname(), mode: 'lan-pc' }));
+        lanShareSender.send(JSON.stringify({ type: 'lan-viewer-joined', device: viewerDevice }));
+      }
+      ws.on('message', (data, isBinary) => {
+        ws._missedPongs = 0;
+        if (!lanShareSender || lanShareSender.readyState !== WebSocket.OPEN) return;
+        if (isBinary) {
+          const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+          if (buf.length > 7 && buf[0] === 0x41 && buf[1] === 0x55 && lanShareSender.bufferedAmount < 1024 * 1024) {
+            lanShareSender.send(buf, { binary: true });
+          }
+          return;
+        }
+        lanShareSender.send(data.toString());
+      });
+      ws.on('close', () => {
+        lanShareViewers.delete(ws);
+        if (lanShareViewers.size === 0 && lanShareSender && lanShareSender.readyState === WebSocket.OPEN) {
+          lanShareSender.send(JSON.stringify({ type: 'control-release' }));
+        }
+      });
+      return;
+    }
 
     if (role === 'phone') {
       if (!isAllowedPhoneIp(remoteIp)) {
@@ -445,6 +681,12 @@ function createMirrorServer(options = {}) {
       ws.on('message', (data, isBinary) => {
         ws._missedPongs = 0;
         if (isBinary) {
+          // Cache latest JPEG frame (skip 'A' 'U' audio packets) for local AI Connector
+          const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+          if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+            slot.lastFrameBuffer = buf;
+            slot.lastFrameAt = Date.now();
+          }
           broadcastBinaryToSlotViewers(slot, data);
           return;
         }
@@ -460,7 +702,16 @@ function createMirrorServer(options = {}) {
               message: slot.phoneStateMessage,
               device: slot.phoneInfo?.device || 'Android Phone',
             });
-          } else if (msg.type === 'frame-meta' || msg.type === 'control-response' || msg.type === 'control-revoked') {
+          } else if (msg.type === 'frame-meta') {
+            if (msg.width && msg.height) {
+              slot.phoneInfo = { ...slot.phoneInfo, width: msg.width, height: msg.height };
+            }
+            broadcastToSlotViewers(slot, { ...msg, slot: slot.id });
+          } else if (msg.type === 'control-response') {
+            slot.controlAllowed = Boolean(msg.accepted);
+            broadcastToSlotViewers(slot, { ...msg, slot: slot.id });
+          } else if (msg.type === 'control-revoked') {
+            slot.controlAllowed = false;
             broadcastToSlotViewers(slot, { ...msg, slot: slot.id });
           } else if (msg.type === 'hello') {
             slot.phoneInfo = {
@@ -499,6 +750,7 @@ function createMirrorServer(options = {}) {
 
           console.log(`[Phone disconnected slot=${slot.id}] code=${code} reason="${slot.lastDisconnectReason}" unexpected=${unexpected}`);
           slot.phoneSocket = null;
+          slot.controlAllowed = false;
           slot.phoneState = unexpected ? 'error' : 'idle';
           slot.phoneStateMessage = slot.lastDisconnectReason;
           broadcastToSlotViewers(slot, {

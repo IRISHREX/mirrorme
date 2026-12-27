@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { CameraView, useCameraPermissions, BarcodeScanningResult } from 'expo-camera';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Ionicons } from '@expo/vector-icons';
 import ScreenMirror, {
   AudioMode,
   MirrorStatus,
@@ -24,7 +26,7 @@ import ScreenMirror, {
   addStatusListener,
   isNativeMirrorAvailable,
 } from './modules/screen-mirror/src';
-import LaptopViewer from './components/LaptopViewer';
+import LaptopViewer, { SavedPcSession } from './components/LaptopViewer';
 
 type AppMode = 'local' | 'online' | 'pc';
 type QualityPreset = 'fast' | 'balanced' | 'sharp';
@@ -45,7 +47,26 @@ interface OnlinePairing {
   name?: string;
 }
 
+interface LanPcPairing {
+  mode: 'lan-pc';
+  host: string;
+  port: number;
+  token: string;
+  name?: string;
+}
+
 type PairingTarget = LocalPairing | OnlinePairing;
+type AnyScannedQr = PairingTarget | LanPcPairing;
+
+interface SavedMirrorSession {
+  id: string;
+  target: PairingTarget;
+  lastUsed: number;
+}
+
+const STORAGE_MIRRORS = '@biomechasoft_saved_mirrors_v1';
+const STORAGE_PCS = '@biomechasoft_saved_pcs_v1';
+const STORAGE_RELAY = '@biomechasoft_relay_url_v1';
 
 const PRESETS: Record<QualityPreset, { label: string; fps: number; quality: number; maxWidth: number }> = {
   fast: { label: 'FAST', fps: 20, quality: 50, maxWidth: 540 },
@@ -53,15 +74,30 @@ const PRESETS: Record<QualityPreset, { label: string; fps: number; quality: numb
   sharp: { label: 'HD', fps: 10, quality: 70, maxWidth: 1080 },
 };
 
-const AUDIO_MODES: { key: AudioMode; icon: string; label: string }[] = [
-  { key: 'phone', icon: '🔇', label: 'PHONE' },
-  { key: 'laptop', icon: '💻', label: 'PC' },
-  { key: 'both', icon: '🔊', label: 'BOTH' },
+const AUDIO_MODES: { key: AudioMode; icon: keyof typeof Ionicons.glyphMap; label: string }[] = [
+  { key: 'phone', icon: 'volume-mute-outline', label: 'PHONE' },
+  { key: 'laptop', icon: 'laptop-outline', label: 'PC' },
+  { key: 'both', icon: 'volume-high-outline', label: 'BOTH' },
 ];
 
-function parsePairingString(raw: string): PairingTarget | null {
+function parsePairingString(raw: string): AnyScannedQr | null {
   try {
     const parsed = JSON.parse(raw.trim());
+    if (
+      parsed &&
+      parsed.mode === 'lan-pc' &&
+      typeof parsed.host === 'string' &&
+      parsed.port &&
+      typeof parsed.token === 'string'
+    ) {
+      return {
+        mode: 'lan-pc',
+        host: parsed.host.trim(),
+        port: Number(parsed.port),
+        token: parsed.token.trim(),
+        name: parsed.name || 'Laptop',
+      };
+    }
     if (
       parsed &&
       parsed.mode === 'online' &&
@@ -108,12 +144,17 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [pairing, setPairing] = useState<PairingTarget | null>(null);
   const [status, setStatus] = useState<MirrorStatus>('idle');
-  const [statusMsg, setStatusMsg] = useState('Scan QR on Biomechasoft GUI or switch to PC tab.');
+  const [statusMsg, setStatusMsg] = useState('Scan QR or tap a saved session.');
   const [preset, setPreset] = useState<QualityPreset>('balanced');
   const [audioMode, setAudioMode] = useState<AudioMode>('both');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [controlAllowed, setControlAllowed] = useState(false);
   const [controlHelperName, setControlHelperName] = useState('');
+
+  // Saved sessions (persisted in AsyncStorage)
+  const [savedMirrors, setSavedMirrors] = useState<SavedMirrorSession[]>([]);
+  const [savedPcs, setSavedPcs] = useState<SavedPcSession[]>([]);
+  const [pendingLanPc, setPendingLanPc] = useState<LanPcPairing | null>(null);
 
   // Local manual inputs
   const [showManual, setShowManual] = useState(false);
@@ -127,6 +168,64 @@ export default function App() {
   const [sessionPin, setSessionPin] = useState('');
 
   const scanLocked = useRef(false);
+
+  // Load saved sessions on startup
+  useEffect(() => {
+    (async () => {
+      try {
+        const [mRaw, pRaw, rRaw] = await Promise.all([
+          AsyncStorage.getItem(STORAGE_MIRRORS),
+          AsyncStorage.getItem(STORAGE_PCS),
+          AsyncStorage.getItem(STORAGE_RELAY),
+        ]);
+        if (mRaw) {
+          const parsed = JSON.parse(mRaw);
+          if (Array.isArray(parsed)) setSavedMirrors(parsed);
+        }
+        if (pRaw) {
+          const parsed = JSON.parse(pRaw);
+          if (Array.isArray(parsed)) setSavedPcs(parsed);
+        }
+        if (rRaw) setRelayUrl(rRaw);
+      } catch {}
+    })();
+  }, []);
+
+  const persistMirrors = async (next: SavedMirrorSession[]) => {
+    setSavedMirrors(next);
+    try { await AsyncStorage.setItem(STORAGE_MIRRORS, JSON.stringify(next)); } catch {}
+  };
+
+  const persistPcs = async (next: SavedPcSession[]) => {
+    setSavedPcs(next);
+    try { await AsyncStorage.setItem(STORAGE_PCS, JSON.stringify(next)); } catch {}
+  };
+
+  const handleRelayUrlChange = (url: string) => {
+    setRelayUrl(url);
+    AsyncStorage.setItem(STORAGE_RELAY, url).catch(() => {});
+  };
+
+  const saveMirrorSession = (target: PairingTarget) => {
+    const id = target.mode === 'online' ? `online:${target.code}` : `local:${target.host}:${target.port}`;
+    const rest = savedMirrors.filter((s) => s.id !== id);
+    const next = [{ id, target, lastUsed: Date.now() }, ...rest].slice(0, 20);
+    void persistMirrors(next);
+  };
+
+  const deleteMirrorSession = (id: string) => {
+    void persistMirrors(savedMirrors.filter((s) => s.id !== id));
+  };
+
+  const savePcSession = (session: SavedPcSession) => {
+    const rest = savedPcs.filter((s) => s.id !== session.id);
+    const next = [session, ...rest].slice(0, 20);
+    void persistPcs(next);
+  };
+
+  const deletePcSession = (id: string) => {
+    void persistPcs(savedPcs.filter((s) => s.id !== id));
+  };
 
   useEffect(() => {
     const refreshA11y = () => {
@@ -147,13 +246,7 @@ export default function App() {
         'Remote Control Request',
         `${fromName} wants to control your phone (taps, swipes, Back/Home, typing).\n\nRevoke anytime from app or notification.`,
         [
-          {
-            text: 'Deny',
-            style: 'cancel',
-            onPress: () => {
-              void ScreenMirror.setRemoteControlAllowed(false, 'denied');
-            },
-          },
+          { text: 'Deny', style: 'cancel', onPress: () => void ScreenMirror.setRemoteControlAllowed(false, 'denied') },
           {
             text: 'Allow Control',
             style: 'destructive',
@@ -171,9 +264,7 @@ export default function App() {
       if (!event.allowed) setControlHelperName('');
       if (event.reason) setStatusMsg(event.reason);
     });
-    const a11ySub = addAccessibilityStatusListener((event) => {
-      setAccessibilityEnabled(event.enabled);
-    });
+    const a11ySub = addAccessibilityStatusListener((event) => setAccessibilityEnabled(event.enabled));
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') refreshA11y();
     });
@@ -190,18 +281,15 @@ export default function App() {
   const ensurePermissions = async (needsAudio: boolean) => {
     if (Platform.OS !== 'android') return;
     if (Platform.Version >= 33) {
-      try {
-        await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
-      } catch {}
+      try { await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS); } catch {}
     }
     if (needsAudio) {
-      try {
-        await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-      } catch {}
+      try { await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO); } catch {}
     }
   };
 
   const triggerAllowAndMirror = async (target: PairingTarget) => {
+    saveMirrorSession(target);
     if (!isNativeMirrorAvailable()) {
       Alert.alert('Native build required', 'Install the Biomechasoft Control EAS APK.');
       return;
@@ -211,6 +299,7 @@ export default function App() {
     const cfg = PRESETS[preset];
     const deviceName = `Android ${Platform.Version}`;
 
+    setPairing(target);
     setStatus('requesting');
     setStatusMsg('Tap "Start now" / "Allow" on prompt…');
 
@@ -218,23 +307,12 @@ export default function App() {
       if (target.mode === 'online') {
         const wsUrl = buildOnlineWsUrl(target.relayUrl, target.code, target.pin, deviceName);
         await ScreenMirror.startMirroring({
-          wsUrl,
-          deviceName,
-          fps: cfg.fps,
-          quality: cfg.quality,
-          maxWidth: cfg.maxWidth,
-          audioMode,
+          wsUrl, deviceName, fps: cfg.fps, quality: cfg.quality, maxWidth: cfg.maxWidth, audioMode,
         });
       } else {
         await ScreenMirror.startMirroring({
-          host: target.host,
-          port: target.port,
-          token: target.token,
-          deviceName,
-          fps: cfg.fps,
-          quality: cfg.quality,
-          maxWidth: cfg.maxWidth,
-          audioMode,
+          host: target.host, port: target.port, token: target.token,
+          deviceName, fps: cfg.fps, quality: cfg.quality, maxWidth: cfg.maxWidth, audioMode,
         });
       }
     } catch (err: any) {
@@ -268,10 +346,17 @@ export default function App() {
 
     scanLocked.current = true;
     setScanning(false);
+
+    if (parsed.mode === 'lan-pc') {
+      setAppMode('pc');
+      setPendingLanPc(parsed);
+      return;
+    }
+
     setAppMode(parsed.mode);
     setPairing(parsed);
     if (parsed.mode === 'online') {
-      setRelayUrl(parsed.relayUrl);
+      handleRelayUrlChange(parsed.relayUrl);
       setSessionCode(parsed.code);
       setSessionPin(parsed.pin);
     }
@@ -286,13 +371,9 @@ export default function App() {
       return;
     }
     const target: LocalPairing = {
-      mode: 'local',
-      host: manualHost.trim(),
-      port: Number(manualPort.trim()) || 4789,
-      token: manualToken.trim(),
-      name: manualHost.trim(),
+      mode: 'local', host: manualHost.trim(), port: Number(manualPort.trim()) || 4789,
+      token: manualToken.trim(), name: manualHost.trim(),
     };
-    setPairing(target);
     setShowManual(false);
     void triggerAllowAndMirror(target);
   };
@@ -304,13 +385,9 @@ export default function App() {
       return;
     }
     const target: OnlinePairing = {
-      mode: 'online',
-      relayUrl: relayUrl.trim(),
-      code: cleanCode,
-      pin: sessionPin.trim(),
+      mode: 'online', relayUrl: relayUrl.trim(), code: cleanCode, pin: sessionPin.trim(),
       name: `Session ${cleanCode}`,
     };
-    setPairing(target);
     void triggerAllowAndMirror(target);
   };
 
@@ -348,28 +425,17 @@ export default function App() {
   };
 
   const statusColor =
-    status === 'mirroring'
-      ? '#38c98a'
-      : status === 'requesting' || status === 'paused' || status === 'connected'
-      ? '#e6a832'
-      : status === 'error'
-      ? '#d9534f'
-      : '#5c6577';
+    status === 'mirroring' ? '#38c98a'
+    : status === 'requesting' || status === 'paused' || status === 'connected' ? '#e6a832'
+    : status === 'error' ? '#d9534f' : '#5c6577';
 
   const statusLabel =
-    status === 'mirroring'
-      ? 'LIVE'
-      : status === 'paused'
-      ? 'PAUSE'
-      : status === 'requesting'
-      ? 'ALLOW'
-      : status === 'connected'
-      ? 'LINK'
-      : status === 'error'
-      ? 'ERR'
-      : status === 'stopped'
-      ? 'STOP'
-      : 'IDLE';
+    status === 'mirroring' ? 'LIVE'
+    : status === 'paused' ? 'PAUSE'
+    : status === 'requesting' ? 'ALLOW'
+    : status === 'connected' ? 'LINK'
+    : status === 'error' ? 'ERR'
+    : status === 'stopped' ? 'STOP' : 'IDLE';
 
   if (scanning) {
     return (
@@ -384,9 +450,10 @@ export default function App() {
         <View style={styles.scannerOverlay}>
           <Text style={styles.scannerTitle}>SCAN BIOMECHASOFT QR</Text>
           <View style={styles.scannerFrame} />
-          <Text style={styles.scannerHint}>LAN Wi-Fi or Online Relay QR code</Text>
+          <Text style={styles.scannerHint}>Works for LAN, Relay, and LAN PC Control QR codes</Text>
           <Pressable style={styles.cancelScanBtn} onPress={() => setScanning(false)}>
-            <Text style={styles.cancelScanText}>✕ CANCEL</Text>
+            <Ionicons name="close" size={16} color="#e8ecf2" />
+            <Text style={styles.cancelScanText}>CANCEL</Text>
           </Pressable>
         </View>
       </View>
@@ -405,7 +472,7 @@ export default function App() {
           </View>
           <View>
             <Text style={styles.title}>BIOMECHASOFT</Text>
-            <Text style={styles.subtitle}>CONTROL TERMINAL v1.0</Text>
+            <Text style={styles.subtitle}>CONTROL v1.2.0</Text>
           </View>
         </View>
         <View style={styles.statusPill}>
@@ -415,38 +482,35 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.container}>
-        {/* Compact Icon Mode Tabs */}
+        {/* Vector Icon Mode Tabs */}
         <View style={styles.modeTabs}>
           <Pressable
             style={[styles.modeTab, appMode === 'local' && styles.modeTabActive]}
             onPress={() => setAppMode('local')}
           >
-            <Text style={[styles.modeTabText, appMode === 'local' && styles.modeTabTextActive]}>
-              📡 LAN
-            </Text>
+            <Ionicons name="wifi-outline" size={15} color={appMode === 'local' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, appMode === 'local' && styles.modeTabTextActive]}>LAN</Text>
           </Pressable>
           <Pressable
             style={[styles.modeTab, appMode === 'online' && styles.modeTabActive]}
             onPress={() => setAppMode('online')}
           >
-            <Text style={[styles.modeTabText, appMode === 'online' && styles.modeTabTextActive]}>
-              🌐 RELAY
-            </Text>
+            <Ionicons name="globe-outline" size={15} color={appMode === 'online' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, appMode === 'online' && styles.modeTabTextActive]}>RELAY</Text>
           </Pressable>
           <Pressable
             style={[styles.modeTab, appMode === 'pc' && styles.modeTabActive]}
             onPress={() => setAppMode('pc')}
           >
-            <Text style={[styles.modeTabText, appMode === 'pc' && styles.modeTabTextActive]}>
-              🖥 PC
-            </Text>
+            <Ionicons name="desktop-outline" size={15} color={appMode === 'pc' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, appMode === 'pc' && styles.modeTabTextActive]}>PC</Text>
           </Pressable>
         </View>
 
         {controlAllowed && (
           <View style={styles.controlBanner}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.controlBannerTitle}>● REMOTE CTRL ACTIVE</Text>
+              <Text style={styles.controlBannerTitle}>REMOTE CTRL ACTIVE</Text>
               <Text style={styles.controlBannerSub}>
                 {controlHelperName || 'Helper'} can touch &amp; type
               </Text>
@@ -461,10 +525,19 @@ export default function App() {
         )}
 
         {appMode === 'pc' ? (
-          <LaptopViewer relayUrl={relayUrl} onChangeRelayUrl={setRelayUrl} />
+          <LaptopViewer
+            relayUrl={relayUrl}
+            onChangeRelayUrl={handleRelayUrlChange}
+            savedPcSessions={savedPcs}
+            onSavePcSession={savePcSession}
+            onDeletePcSession={deletePcSession}
+            onRequestScanLanPc={openScanner}
+            pendingLanPc={pendingLanPc}
+            onConsumePendingLanPc={() => setPendingLanPc(null)}
+          />
         ) : (
           <>
-            {/* Compact Status + Accessibility Row */}
+            {/* Compact Status + Accessibility Chip */}
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
                 <Text style={styles.cardLabel}>STATUS</Text>
@@ -472,14 +545,13 @@ export default function App() {
                   style={[styles.a11yChip, accessibilityEnabled && styles.a11yChipOn]}
                   onPress={() => void ScreenMirror.openAccessibilitySettings()}
                 >
-                  <View
-                    style={[
-                      styles.ledSmall,
-                      { backgroundColor: accessibilityEnabled ? '#38c98a' : '#e6a832' },
-                    ]}
+                  <Ionicons
+                    name={accessibilityEnabled ? 'shield-checkmark-outline' : 'settings-outline'}
+                    size={12}
+                    color={accessibilityEnabled ? '#38c98a' : '#e6a832'}
                   />
                   <Text style={styles.a11yChipText}>
-                    {accessibilityEnabled ? '⚙ CTRL ON' : '⚙ ENABLE CTRL'}
+                    {accessibilityEnabled ? 'CTRL ON' : 'ENABLE CTRL'}
                   </Text>
                 </Pressable>
               </View>
@@ -491,23 +563,62 @@ export default function App() {
               </View>
               {!accessibilityEnabled && (
                 <Text style={styles.tinyHint}>
-                  Android 13+: App Info → ⋮ → Allow restricted settings → Accessibility ON
-                </Text>
-              )}
-              {pairing && (
-                <Text style={styles.metaText}>
-                  TARGET:{' '}
-                  <Text style={styles.metaVal}>
-                    {pairing.mode === 'online' ? `ID ${pairing.code}` : `${pairing.host}:${pairing.port}`}
-                  </Text>
+                  Android 13+: App Info → 3 dots → Allow restricted settings → Accessibility ON
                 </Text>
               )}
             </View>
 
+            {/* Saved Mirror Sessions (1-tap reconnect, no re-scanning QR!) */}
+            {status !== 'mirroring' && status !== 'paused' && savedMirrors.length > 0 && (
+              <View style={styles.card}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.rowCenter}>
+                    <Ionicons name="bookmark-outline" size={13} color="#e6a832" />
+                    <Text style={styles.cardLabel}>SAVED SESSIONS</Text>
+                  </View>
+                  <Text style={styles.countText}>{savedMirrors.length}</Text>
+                </View>
+                <View style={{ gap: 6 }}>
+                  {savedMirrors.slice(0, 5).map((s) => (
+                    <View key={s.id} style={styles.savedRow}>
+                      <Ionicons
+                        name={s.target.mode === 'online' ? 'globe-outline' : 'wifi-outline'}
+                        size={15}
+                        color="#38c98a"
+                      />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.savedName} numberOfLines={1}>
+                          {s.target.name || (s.target.mode === 'online' ? `ID ${s.target.code}` : s.target.host)}
+                        </Text>
+                        <Text style={styles.savedMeta}>
+                          {s.target.mode === 'online'
+                            ? `Relay • ${s.target.code}`
+                            : `LAN • ${s.target.host}:${s.target.port}`}
+                        </Text>
+                      </View>
+                      <Pressable
+                        style={styles.connectSmallBtn}
+                        onPress={() => void triggerAllowAndMirror(s.target)}
+                      >
+                        <Ionicons name="play" size={12} color="#191408" />
+                        <Text style={styles.connectSmallText}>GO</Text>
+                      </Pressable>
+                      <Pressable style={styles.delBtn} onPress={() => deleteMirrorSession(s.id)}>
+                        <Ionicons name="trash-outline" size={14} color="#929cae" />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
+
             {/* Compact Dual Row: Audio + Quality */}
             <View style={styles.compactGrid}>
               <View style={[styles.card, { flex: 1 }]}>
-                <Text style={styles.cardLabel}>🔊 AUDIO</Text>
+                <View style={styles.rowCenter}>
+                  <Ionicons name="volume-medium-outline" size={12} color="#e6a832" />
+                  <Text style={styles.cardLabel}>AUDIO</Text>
+                </View>
                 <View style={styles.pillRow}>
                   {AUDIO_MODES.map((m) => {
                     const active = audioMode === m.key;
@@ -517,9 +628,7 @@ export default function App() {
                         style={[styles.miniPill, active && styles.miniPillActive]}
                         onPress={() => void handleAudioModeChange(m.key)}
                       >
-                        <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
-                          {m.icon}
-                        </Text>
+                        <Ionicons name={m.icon} size={13} color={active ? '#f6cf73' : '#929cae'} />
                         <Text style={[styles.miniPillSub, active && styles.miniPillTextActive]}>
                           {m.label}
                         </Text>
@@ -530,7 +639,10 @@ export default function App() {
               </View>
 
               <View style={[styles.card, { flex: 1 }]}>
-                <Text style={styles.cardLabel}>⚡ QUALITY</Text>
+                <View style={styles.rowCenter}>
+                  <Ionicons name="speedometer-outline" size={12} color="#e6a832" />
+                  <Text style={styles.cardLabel}>QUALITY</Text>
+                </View>
                 <View style={styles.pillRow}>
                   {(Object.keys(PRESETS) as QualityPreset[]).map((key) => {
                     const active = preset === key;
@@ -556,24 +668,26 @@ export default function App() {
             {status === 'mirroring' || status === 'paused' ? (
               <View style={styles.btnRow}>
                 <Pressable style={[styles.secondaryBtn, { flex: 1 }]} onPress={handlePauseToggle}>
+                  <Ionicons name={status === 'paused' ? 'play' : 'pause'} size={14} color="#e8ecf2" />
                   <Text style={styles.secondaryBtnText}>
-                    {status === 'paused' ? '▶ RESUME' : '⏸ PAUSE'}
+                    {status === 'paused' ? 'RESUME' : 'PAUSE'}
                   </Text>
                 </Pressable>
                 <Pressable style={[styles.dangerBtn, { flex: 1 }]} onPress={handleStop}>
-                  <Text style={styles.btnTextLight}>■ STOP</Text>
+                  <Ionicons name="stop" size={14} color="#fff" />
+                  <Text style={styles.btnTextLight}>STOP</Text>
                 </Pressable>
               </View>
             ) : appMode === 'online' ? (
               <View style={styles.card}>
-                <Text style={styles.cardLabel}>🌐 RELAY CONNECT</Text>
+                <Text style={styles.cardLabel}>RELAY CONNECT</Text>
                 <TextInput
                   style={styles.input}
                   placeholder="wss://biomechasoft-relay.onrender.com"
                   placeholderTextColor="#697386"
                   autoCapitalize="none"
                   value={relayUrl}
-                  onChangeText={setRelayUrl}
+                  onChangeText={handleRelayUrlChange}
                 />
                 <View style={styles.inputRow}>
                   <TextInput
@@ -596,17 +710,19 @@ export default function App() {
                 </View>
                 <View style={styles.btnRow}>
                   <Pressable style={[styles.primaryBtn, { flex: 1 }]} onPress={handleOnlineConnect}>
-                    <Text style={styles.btnTextDark}>▶ CONNECT</Text>
+                    <Ionicons name="play" size={14} color="#191408" />
+                    <Text style={styles.btnTextDark}>CONNECT</Text>
                   </Pressable>
-                  <Pressable style={[styles.secondaryBtn, { flex: 0.7 }]} onPress={openScanner}>
-                    <Text style={styles.secondaryBtnText}>⊞ QR</Text>
+                  <Pressable style={[styles.secondaryBtn, { width: 52 }]} onPress={openScanner}>
+                    <Ionicons name="qr-code-outline" size={18} color="#e8ecf2" />
                   </Pressable>
                 </View>
               </View>
             ) : (
               <View style={styles.actionStack}>
                 <Pressable style={styles.primaryBtn} onPress={openScanner}>
-                  <Text style={styles.btnTextDark}>⊞ SCAN LAPTOP QR</Text>
+                  <Ionicons name="qr-code-outline" size={16} color="#191408" />
+                  <Text style={styles.btnTextDark}>SCAN LAPTOP QR</Text>
                 </Pressable>
 
                 <View style={styles.btnRow}>
@@ -615,15 +731,17 @@ export default function App() {
                       style={[styles.secondaryBtn, { flex: 1 }]}
                       onPress={() => void triggerAllowAndMirror(pairing)}
                     >
-                      <Text style={styles.secondaryBtnText}>↻ RECONNECT</Text>
+                      <Ionicons name="refresh-outline" size={14} color="#e8ecf2" />
+                      <Text style={styles.secondaryBtnText}>RECONNECT</Text>
                     </Pressable>
                   )}
                   <Pressable
                     style={[styles.secondaryBtn, { flex: 1 }]}
                     onPress={() => setShowManual((v) => !v)}
                   >
+                    <Ionicons name="create-outline" size={14} color="#e8ecf2" />
                     <Text style={styles.secondaryBtnText}>
-                      {showManual ? '▲ HIDE IP' : '⌨ MANUAL IP'}
+                      {showManual ? 'HIDE IP' : 'MANUAL IP'}
                     </Text>
                   </Pressable>
                 </View>
@@ -658,7 +776,8 @@ export default function App() {
                       onChangeText={setManualToken}
                     />
                     <Pressable style={styles.primaryBtn} onPress={handleLocalManualConnect}>
-                      <Text style={styles.btnTextDark}>▶ CONNECT</Text>
+                      <Ionicons name="play" size={14} color="#191408" />
+                      <Text style={styles.btnTextDark}>CONNECT</Text>
                     </Pressable>
                   </View>
                 )}
@@ -685,104 +804,71 @@ const styles = StyleSheet.create({
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   brandBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 5,
-    backgroundColor: '#e6a832',
-    borderWidth: 1,
-    borderColor: '#f6cf73',
-    borderBottomWidth: 2,
-    borderBottomColor: '#8f6514',
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 30, height: 30, borderRadius: 5,
+    backgroundColor: '#e6a832', borderWidth: 1, borderColor: '#f6cf73',
+    borderBottomWidth: 2, borderBottomColor: '#8f6514',
+    alignItems: 'center', justifyContent: 'center',
   },
   brandBadgeText: { color: '#191408', fontSize: 12, fontWeight: '900', fontFamily: 'monospace' },
   title: { color: '#f3e4b8', fontSize: 14, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 1.4 },
   subtitle: { color: '#8f99ab', fontSize: 9.5, fontFamily: 'monospace', letterSpacing: 0.6 },
   statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 4,
-    backgroundColor: '#14171d',
-    borderWidth: 1,
-    borderColor: '#323947',
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 9, paddingVertical: 4, borderRadius: 4,
+    backgroundColor: '#14171d', borderWidth: 1, borderColor: '#323947',
   },
   led: { width: 7, height: 7, borderRadius: 4 },
-  ledSmall: { width: 6, height: 6, borderRadius: 3 },
   statusText: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
   container: { padding: 11, gap: 9 },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   modeTabs: {
-    flexDirection: 'row',
-    backgroundColor: '#14171d',
-    borderRadius: 6,
-    padding: 3,
-    borderWidth: 1,
-    borderColor: '#323947',
-    gap: 3,
+    flexDirection: 'row', backgroundColor: '#14171d', borderRadius: 6,
+    padding: 3, borderWidth: 1, borderColor: '#323947', gap: 3,
   },
   modeTab: {
-    flex: 1,
-    paddingVertical: 8,
-    borderRadius: 4,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'transparent',
+    flex: 1, flexDirection: 'row', gap: 5, paddingVertical: 8,
+    borderRadius: 4, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: 'transparent',
   },
-  modeTabActive: {
-    backgroundColor: '#e6a832',
-    borderColor: '#f6cf73',
-  },
+  modeTabActive: { backgroundColor: '#e6a832', borderColor: '#f6cf73' },
   modeTabText: { color: '#929cae', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
   modeTabTextActive: { color: '#191408' },
   card: {
-    backgroundColor: '#21252f',
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: '#323947',
-    borderBottomWidth: 2,
-    borderBottomColor: '#090a0d',
-    padding: 10,
-    gap: 7,
+    backgroundColor: '#21252f', borderRadius: 6, borderWidth: 1, borderColor: '#323947',
+    borderBottomWidth: 2, borderBottomColor: '#090a0d', padding: 10, gap: 7,
   },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
+  cardHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardLabel: { color: '#e6a832', fontSize: 10, fontWeight: '800', letterSpacing: 1, fontFamily: 'monospace' },
+  countText: { color: '#929cae', fontSize: 11, fontFamily: 'monospace', fontWeight: '700' },
   a11yChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-    backgroundColor: '#14171d',
-    borderWidth: 1,
-    borderColor: '#e6a832',
+    flexDirection: 'row', alignItems: 'center', gap: 5,
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 4,
+    backgroundColor: '#14171d', borderWidth: 1, borderColor: '#e6a832',
   },
   a11yChipOn: { borderColor: '#38c98a' },
   a11yChipText: { color: '#e8ecf2', fontSize: 9.5, fontWeight: '800', fontFamily: 'monospace' },
   statusRow: { flexDirection: 'row', alignItems: 'center' },
   statusMessage: { color: '#e8ecf2', fontSize: 12, lineHeight: 17, flex: 1, fontFamily: 'monospace' },
   tinyHint: { color: '#929cae', fontSize: 10, lineHeight: 14 },
-  metaText: { color: '#929cae', fontSize: 10.5, fontFamily: 'monospace' },
-  metaVal: { color: '#8ec1ff', fontWeight: '700' },
+  savedRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#14171d', borderRadius: 5, borderWidth: 1, borderColor: '#323947',
+    paddingHorizontal: 9, paddingVertical: 7,
+  },
+  savedName: { color: '#e8ecf2', fontSize: 12, fontWeight: '700', fontFamily: 'monospace' },
+  savedMeta: { color: '#8f99ab', fontSize: 10, fontFamily: 'monospace' },
+  connectSmallBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    backgroundColor: '#e6a832', borderRadius: 4, paddingHorizontal: 10, paddingVertical: 6,
+  },
+  connectSmallText: { color: '#191408', fontSize: 10.5, fontWeight: '900', fontFamily: 'monospace' },
+  delBtn: { padding: 5 },
   compactGrid: { flexDirection: 'row', gap: 8 },
   pillRow: { flexDirection: 'row', gap: 4 },
   miniPill: {
-    flex: 1,
-    paddingVertical: 6,
-    paddingHorizontal: 2,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#323947',
-    backgroundColor: '#14171d',
-    alignItems: 'center',
-    gap: 1,
+    flex: 1, paddingVertical: 6, paddingHorizontal: 2, borderRadius: 4,
+    borderWidth: 1, borderColor: '#323947', backgroundColor: '#14171d',
+    alignItems: 'center', gap: 2,
   },
   miniPillActive: { borderColor: '#e6a832', backgroundColor: '#2e2615' },
   miniPillText: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
@@ -792,95 +878,49 @@ const styles = StyleSheet.create({
   btnRow: { flexDirection: 'row', gap: 7 },
   inputRow: { flexDirection: 'row', gap: 6 },
   primaryBtn: {
-    backgroundColor: '#e6a832',
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: '#f6cf73',
-    borderBottomWidth: 2,
-    borderBottomColor: '#8f6514',
-    paddingVertical: 11,
-    alignItems: 'center',
+    flexDirection: 'row', justifyContent: 'center', gap: 7,
+    backgroundColor: '#e6a832', borderRadius: 5, borderWidth: 1, borderColor: '#f6cf73',
+    borderBottomWidth: 2, borderBottomColor: '#8f6514', paddingVertical: 11, alignItems: 'center',
   },
   secondaryBtn: {
-    backgroundColor: '#2c3240',
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: '#454f62',
-    borderBottomWidth: 2,
-    borderBottomColor: '#090a0d',
-    paddingVertical: 10,
-    alignItems: 'center',
+    flexDirection: 'row', justifyContent: 'center', gap: 6,
+    backgroundColor: '#2c3240', borderRadius: 5, borderWidth: 1, borderColor: '#454f62',
+    borderBottomWidth: 2, borderBottomColor: '#090a0d', paddingVertical: 10, alignItems: 'center',
   },
   dangerBtn: {
-    backgroundColor: '#d9534f',
-    borderRadius: 5,
-    borderWidth: 1,
-    borderColor: '#ea7875',
-    borderBottomWidth: 2,
-    borderBottomColor: '#7a2220',
-    paddingVertical: 10,
-    alignItems: 'center',
+    flexDirection: 'row', justifyContent: 'center', gap: 6,
+    backgroundColor: '#d9534f', borderRadius: 5, borderWidth: 1, borderColor: '#ea7875',
+    borderBottomWidth: 2, borderBottomColor: '#7a2220', paddingVertical: 10, alignItems: 'center',
   },
   btnTextDark: { color: '#191408', fontSize: 12.5, fontWeight: '900', fontFamily: 'monospace', letterSpacing: 0.6 },
   btnTextLight: { color: '#ffffff', fontSize: 12.5, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 0.6 },
   secondaryBtnText: { color: '#e8ecf2', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
   input: {
-    backgroundColor: '#14171d',
-    borderColor: '#454f62',
-    borderWidth: 1,
-    borderRadius: 5,
-    paddingHorizontal: 9,
-    paddingVertical: 8,
-    color: '#e8ecf2',
-    fontSize: 12,
-    fontFamily: 'monospace',
+    backgroundColor: '#14171d', borderColor: '#454f62', borderWidth: 1, borderRadius: 5,
+    paddingHorizontal: 9, paddingVertical: 8, color: '#e8ecf2', fontSize: 12, fontFamily: 'monospace',
   },
   controlBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: '#3d1616',
-    borderWidth: 1,
-    borderColor: '#d9534f',
-    borderRadius: 6,
-    padding: 9,
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    backgroundColor: '#3d1616', borderWidth: 1, borderColor: '#d9534f', borderRadius: 6, padding: 9,
   },
   controlBannerTitle: { color: '#fecaca', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
   controlBannerSub: { color: '#fca5a5', fontSize: 10.5, fontFamily: 'monospace', marginTop: 1 },
   revokeBtn: {
-    backgroundColor: '#d9534f',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#ff9c99',
+    backgroundColor: '#d9534f', paddingHorizontal: 12, paddingVertical: 7,
+    borderRadius: 4, borderWidth: 1, borderColor: '#ff9c99',
   },
   revokeBtnText: { color: '#fff', fontSize: 11, fontWeight: '900', fontFamily: 'monospace' },
   scannerRoot: { flex: 1, backgroundColor: '#000' },
   scannerOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(18,20,24,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
+    flex: 1, backgroundColor: 'rgba(18,20,24,0.55)', alignItems: 'center', justifyContent: 'center', padding: 20,
   },
   scannerTitle: { color: '#e6a832', fontSize: 16, fontWeight: '800', fontFamily: 'monospace', marginBottom: 20, letterSpacing: 1 },
-  scannerFrame: {
-    width: 220,
-    height: 220,
-    borderRadius: 8,
-    borderWidth: 2,
-    borderColor: '#e6a832',
-  },
-  scannerHint: { color: '#e8ecf2', fontSize: 12, fontFamily: 'monospace', textAlign: 'center', marginTop: 18 },
+  scannerFrame: { width: 220, height: 220, borderRadius: 8, borderWidth: 2, borderColor: '#e6a832' },
+  scannerHint: { color: '#e8ecf2', fontSize: 11.5, fontFamily: 'monospace', textAlign: 'center', marginTop: 18 },
   cancelScanBtn: {
-    marginTop: 22,
-    paddingHorizontal: 22,
-    paddingVertical: 10,
-    borderRadius: 5,
-    backgroundColor: '#21252f',
-    borderWidth: 1,
-    borderColor: '#454f62',
+    marginTop: 22, flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 22, paddingVertical: 10, borderRadius: 5,
+    backgroundColor: '#21252f', borderWidth: 1, borderColor: '#454f62',
   },
   cancelScanText: { color: '#e8ecf2', fontWeight: '800', fontFamily: 'monospace', fontSize: 12 },
 });

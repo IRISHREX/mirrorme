@@ -44,6 +44,10 @@ function readStore() {
     data.peers = [];
     dirty = true;
   }
+  if (!data.lanShareToken) {
+    data.lanShareToken = crypto.randomBytes(16).toString('hex');
+    dirty = true;
+  }
   if (dirty) writeStore(data);
   return data;
 }
@@ -312,14 +316,24 @@ ipcMain.on('control:inject', (_ev, evt) => {
 });
 
 async function createWindow() {
-  mirrorServer = createMirrorServer({ autoOpenBrowser: false });
+  const store = readStore();
+  const serverOpts = {
+    autoOpenBrowser: false,
+    lanShareToken: store.lanShareToken,
+    onLanShareTokenChange: (newTok) => {
+      const s = readStore();
+      s.lanShareToken = newTok;
+      writeStore(s);
+    },
+  };
+  mirrorServer = createMirrorServer(serverOpts);
 
   let url;
   try {
     const started = await mirrorServer.start();
     url = started.url;
   } catch {
-    mirrorServer = createMirrorServer({ port: 0, autoOpenBrowser: false });
+    mirrorServer = createMirrorServer({ ...serverOpts, port: 0 });
     const started = await mirrorServer.start();
     url = started.url;
   }

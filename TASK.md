@@ -18,4 +18,5 @@
 - 2026-12-26 20:54 IST | completed | Fix ScreenMirrorModule.kt:193 & build Biomechasoft Control APK (builds/5ec125f2-7e08-4f7f-80ef-2c517e95d694, 85.37 MB)
 - 2026-12-27 07:04 IST | completed | Add Control Laptop (PC) viewer mode & compact classy retro UI to mobile-app-control (builds/f2cf7595-3e44-4279-ad40-c20b17f5f08c, 85.39 MB)
 - 2026-12-27 07:19 IST | completed | Redesign Desktop GUI v1.1.0 compact with icons & slide-over drawer, uninstall 1.0.0, install 1.1.0, update docs & push binaries
+- 2026-12-27 09:24 IST | ongoing | Release v1.2.0: phone landscape PC mode, LAN PC control, AsyncStorage saved sessions, vector icons/SVGs, AI Connector API (EAS b6fde466 + MSI)
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

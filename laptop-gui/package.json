@@ -1,6 +1,6 @@
 {
   "name": "biomechasoft-desktop-gui",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "author": "IRISHREX",
   "description": "Biomechasoft view-only screen & audio sharing desktop app (Local Wi-Fi, Online Relay, Phone→GUI and GUI→GUI).",

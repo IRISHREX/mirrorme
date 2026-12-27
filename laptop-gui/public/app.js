@@ -101,6 +101,10 @@ const els = {
   refreshSourcesBtn: document.getElementById('refreshSourcesBtn'),
   sourceSelect: document.getElementById('sourceSelect'),
   shareModeSelect: document.getElementById('shareModeSelect'),
+  shareLanHostFields: document.getElementById('shareLanHostFields'),
+  lanShareQrImg: document.getElementById('lanShareQrImg'),
+  lanShareHost: document.getElementById('lanShareHost'),
+  lanShareToken: document.getElementById('lanShareToken'),
   shareLocalFields: document.getElementById('shareLocalFields'),
   shareOnlineFields: document.getElementById('shareOnlineFields'),
   targetHostInput: document.getElementById('targetHostInput'),
@@ -351,12 +355,16 @@ async function startWalkieTalkie(mode) {
   }
 }
 
+const SVG_MIC = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>';
+const SVG_VOL_ON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>';
+const SVG_VOL_OFF = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+
 function stopWalkieTalkie() {
   pttActiveTarget = null;
   els.pttBtn.classList.remove('talking');
-  els.pttBtn.textContent = '🎙';
+  els.pttBtn.innerHTML = SVG_MIC;
   els.senderPttBtn.classList.remove('talking');
-  els.senderPttBtn.textContent = '🎙';
+  els.senderPttBtn.innerHTML = SVG_MIC;
 
   if (pttProcessor) { try { pttProcessor.disconnect(); } catch {} pttProcessor = null; }
   if (pttSource) { try { pttSource.disconnect(); } catch {} pttSource = null; }
@@ -882,7 +890,7 @@ function updateTileBadge(slot) {
   slot.canvas.classList.toggle('ctrl-active', slot.remoteControlGranted);
   slot.tile.classList.remove('state-idle', 'state-connected', 'state-requesting', 'state-mirroring', 'state-paused', 'state-error');
   slot.tile.classList.add(`state-${slot.phoneState || 'idle'}`);
-  slot.audioBtn.textContent = slot.audioMuted ? '🔇' : '🔊';
+  slot.audioBtn.innerHTML = slot.audioMuted ? SVG_VOL_OFF : SVG_VOL_ON;
   slot.audioBtn.classList.toggle('active', !slot.audioMuted);
   slot.landBtn.textContent = slot.landscapeMode === 'auto' ? 'Land: Auto' : slot.landscapeMode === '16:9' ? 'Land: 16:9' : 'Full';
   slot.landBtn.classList.toggle('active', slot.landscapeMode !== 'full');
@@ -1024,7 +1032,7 @@ function syncDockAndSettings() {
   els.fillModeBtn.classList.toggle('active', slot.fillMode === 'fill');
 
   els.muteBtn.classList.toggle('active', !slot.audioMuted);
-  els.muteBtn.textContent = slot.audioMuted ? '🔇' : '🔊';
+  els.muteBtn.innerHTML = slot.audioMuted ? SVG_VOL_OFF : SVG_VOL_ON;
   els.zoomVal.textContent = `${Math.round(slot.zoomFactor * 100)}%`;
 
   els.recordBtn.classList.toggle('recording', Boolean(recordingSlotId));
@@ -1770,12 +1778,34 @@ async function refreshDesktopSources() {
   }
 }
 
+let lanShareSession = null;
+async function loadLanShareSession() {
+  try {
+    const res = await fetch('/api/share-session');
+    const data = await res.json();
+    lanShareSession = data.payload;
+    if (data.qrDataUrl && els.lanShareQrImg) els.lanShareQrImg.src = data.qrDataUrl;
+    if (els.lanShareHost) els.lanShareHost.textContent = `${data.payload.host}:${data.payload.port}`;
+    if (els.lanShareToken) {
+      els.lanShareToken.textContent = data.payload.token;
+      els.lanShareToken.title = data.payload.token;
+    }
+  } catch {}
+}
+
 async function startGuiScreenShare() {
   const sourceId = els.sourceSelect.value;
   if (!sourceId) return showToast('Pick a screen or window');
 
   let wsUrl;
-  if (els.shareModeSelect.value === 'online') {
+  const mode = els.shareModeSelect.value;
+  localStorage.setItem('biomechasoft_share_mode', mode);
+  if (mode === 'lan-host') {
+    if (!lanShareSession) await loadLanShareSession();
+    if (!lanShareSession) return showToast('LAN share session unavailable');
+    sharePeerName = 'LAN Phone';
+    wsUrl = `ws://127.0.0.1:${lanShareSession.port}/ws?role=lan-sender&token=${encodeURIComponent(lanShareSession.token)}`;
+  } else if (mode === 'online') {
     const relayBase = normalizeRelayBase(els.relayUrlInput.value);
     const code = els.shareCodeInput.value.replace(/\D/g, '');
     const pin = els.sharePinInput.value.trim();
@@ -1783,6 +1813,8 @@ async function startGuiScreenShare() {
       els.settingsModal.classList.remove('hidden');
       return showToast('Set Relay URL in Settings and enter ID & PIN');
     }
+    localStorage.setItem('biomechasoft_share_code', code);
+    localStorage.setItem('biomechasoft_share_pin', pin);
     sharePeerName = `Session ${formatCode(code)}`;
     wsUrl = `${relayBase}?role=sender&code=${code}&pin=${encodeURIComponent(pin)}&device=${encodeURIComponent(myIdentity.name || 'Laptop')}`;
   } else {
@@ -1790,6 +1822,9 @@ async function startGuiScreenShare() {
     const port = Number(els.targetPortInput.value.trim()) || 4789;
     const token = els.targetTokenInput.value.trim();
     if (!host || !token) return showToast('Enter receiver IP and token');
+    localStorage.setItem('biomechasoft_target_host', host);
+    localStorage.setItem('biomechasoft_target_port', String(port));
+    localStorage.setItem('biomechasoft_target_token', token);
     sharePeerName = host;
     wsUrl = `ws://${host}:${port}/ws?role=phone&token=${encodeURIComponent(token)}&device=${encodeURIComponent(myIdentity.name || 'Laptop')}`;
   }
@@ -1886,7 +1921,10 @@ document.querySelectorAll('.mode-tab').forEach((btn) => {
     els.tabLocal.classList.toggle('hidden', tab !== 'local');
     els.tabOnline.classList.toggle('hidden', tab !== 'online');
     els.tabShare.classList.toggle('hidden', tab !== 'share');
-    if (tab === 'share') void refreshDesktopSources();
+    if (tab === 'share') {
+    void refreshDesktopSources();
+    syncShareModeFields();
+  }
   });
 });
 
@@ -1904,11 +1942,14 @@ els.settingsModal.addEventListener('click', (e) => {
   if (e.target === els.settingsModal) els.settingsModal.classList.add('hidden');
 });
 
-els.shareModeSelect.addEventListener('change', () => {
-  const isOnline = els.shareModeSelect.value === 'online';
-  els.shareLocalFields.classList.toggle('hidden', isOnline);
-  els.shareOnlineFields.classList.toggle('hidden', !isOnline);
-});
+const syncShareModeFields = () => {
+  const m = els.shareModeSelect.value;
+  els.shareLanHostFields?.classList.toggle('hidden', m !== 'lan-host');
+  els.shareLocalFields.classList.toggle('hidden', m !== 'local');
+  els.shareOnlineFields.classList.toggle('hidden', m !== 'online');
+  if (m === 'lan-host') void loadLanShareSession();
+};
+els.shareModeSelect.addEventListener('change', syncShareModeFields);
 els.refreshSourcesBtn.addEventListener('click', () => void refreshDesktopSources());
 els.startShareBtn.addEventListener('click', () => void startGuiScreenShare());
 els.stopShareBtn.addEventListener('click', () => stopGuiScreenShare());
@@ -2092,6 +2133,14 @@ setInterval(() => {
   toggleDrawer(true);
   const savedRelay = localStorage.getItem('biomechasoft_relay_url') || DEFAULT_RELAY_URL;
   els.relayUrlInput.value = savedRelay;
+  const savedShareMode = localStorage.getItem('biomechasoft_share_mode') || 'lan-host';
+  if (els.shareModeSelect) els.shareModeSelect.value = savedShareMode;
+  if (els.targetHostInput) els.targetHostInput.value = localStorage.getItem('biomechasoft_target_host') || '';
+  if (els.targetPortInput) els.targetPortInput.value = localStorage.getItem('biomechasoft_target_port') || '4789';
+  if (els.targetTokenInput) els.targetTokenInput.value = localStorage.getItem('biomechasoft_target_token') || '';
+  if (els.shareCodeInput) els.shareCodeInput.value = localStorage.getItem('biomechasoft_share_code') || '';
+  if (els.sharePinInput) els.sharePinInput.value = localStorage.getItem('biomechasoft_share_pin') || '';
+  syncShareModeFields();
   await loadSessions();
   for (const slot of slots) connectLocalWebSocket(slot);
   await initIdentityAndPeers();

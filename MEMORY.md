@@ -65,3 +65,16 @@
 - Downloaded `biomechasoft-control-v1.1.0.apk` (`85.39 MB`, build `f2cf7595-3e44-4279-ad40-c20b17f5f08c`).
 - Built `Biomechasoft-Setup-1.1.0.msi`, uninstalled `1.0.0` (`exit 0`), installed `1.1.0` (`exit 0`), smoke-tested (`maxDevices=4, hasDrawer=True, hasV110=True, hasAndroidNav=True`).
 - Updated `AGENT.md` (added Versioning Policy, Compatibility Matrix, and MSI Uninstall/Reinstall guide) and `README.md` for `v1.1.0`.
+
+### 2026-12-27 09:18–09:24 IST — v1.2.0 Landscape PC Control, LAN PC Share, Vector Icons, Saved Sessions & AI Connector
+- Installed `@expo/vector-icons` (`Ionicons`) and `@react-native-async-storage/async-storage` in `mobile-app-control/`.
+- Upgraded `mobile-app-control/components/LaptopViewer.tsx`:
+  - True full-screen **90° rotated Landscape Mode** modal with accurate touch mapping.
+  - Increased normal (portrait) viewport height from `230px` to `max(360px, 48% of screen height)`.
+  - Added **LAN / Relay** toggle (phone can now view & control laptop directly over Local Wi-Fi via `role=lan-viewer`).
+  - Replaced all emojis with crisp `Ionicons` vector icons; added 1-tap Saved Laptops list.
+- Upgraded `mobile-app-control/App.tsx` with `AsyncStorage` persistence for mirror sessions, PC control sessions, and Relay URL (supports scanning `lan-pc` QR codes); replaced all emojis with `Ionicons`.
+- Added persistent `lanShareToken`, `/api/share-session`, `role=lan-sender`, and `role=lan-viewer` to `desktop-gui/server.js` + `electron-main.js` (E2E verified: `LAN PC SHARE E2E TEST PASSED!`).
+- Replaced Desktop GUI emojis with uniform inline SVG stroke icons and persisted `Share` tab inputs in `localStorage`.
+- Added loopback-only **AI Connector API** (`/api/ai/status`, `/api/ai/frame`, `/api/ai/action`, consent-gated by `slot.controlAllowed`) + `desktop-gui/ai-connector.js` CLI (E2E verified: `403` before consent, `200` after Allow Control).
+- Bumped Desktop & Control APK to `v1.2.0`, passed `tsc --noEmit` & `node -c`, queued EAS build `b6fde466-3222-4bc1-8ca5-7ad101ee9ea4` (3.3 MB in 4s), and started `Biomechasoft-Setup-1.2.0.msi` build.

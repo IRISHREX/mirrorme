@@ -225,6 +225,28 @@ Start-Process msiexec.exe -ArgumentList "/i `"Biomechasoft-Setup-1.1.0.msi`" /qn
 
 ---
 
+## Local AI Connector API (Loopback-Only, Consent-Gated)
+Biomechasoft Desktop GUI exposes a local-only HTTP API on `http://127.0.0.1:4789` (and CLI helper `laptop-gui/ai-connector.js`) so an AI assistant can inspect the phone screen and perform actions **only after the phone user explicitly taps Allow Control**:
+
+- `GET /api/ai/status` — returns live status of slots `1..4` (`connected`, `device`, `width`, `height`, `hasFrame`, `controlAllowed`).
+- `GET /api/ai/frame?slot=1` — returns latest raw `image/jpeg` frame from that slot.
+- `POST /api/ai/action` — `{ slot, action, ... }`:
+  - `request-control`, `release-control` (always permitted)
+  - `tap` (`x,y` in `0..1`), `swipe` (`x1,y1,x2,y2`), `scroll` (`up|down`), `back`, `home`, `recents`, `notifications`, `text`, `key` (**strictly returns HTTP `403` until `controlAllowed == true`**).
+
+```powershell
+node ai-connector.js status
+node ai-connector.js screenshot 1 phone.jpg
+node ai-connector.js request-control 1
+node ai-connector.js tap 1 0.5 0.5
+node ai-connector.js swipe 1 0.5 0.8 0.5 0.2
+node ai-connector.js back 1
+node ai-connector.js text 1 "hello"
+node ai-connector.js release-control 1
+```
+
+---
+
 ## Common Commands
 
 ```powershell

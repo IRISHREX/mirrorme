@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Dimensions,
   Image,
   LayoutChangeEvent,
+  Modal,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 const B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -41,30 +44,68 @@ function formatCode(code: string): string {
   return clean;
 }
 
-function buildViewerWsUrl(relayUrl: string, code: string, pin: string): string {
+function buildRelayViewerUrl(relayUrl: string, code: string, pin: string): string {
   const base = relayUrl.trim().replace(/\/+$/, '');
   const withScheme = base.startsWith('ws://') || base.startsWith('wss://') ? base : `wss://${base}`;
   const path = withScheme.endsWith('/relay') ? withScheme : `${withScheme}/relay`;
   return `${path}?role=viewer&code=${encodeURIComponent(code.replace(/\D/g, ''))}&pin=${encodeURIComponent(pin.trim())}`;
 }
 
+export interface SavedPcSession {
+  id: string;
+  mode: 'lan' | 'relay';
+  name: string;
+  host?: string;
+  port?: number;
+  token?: string;
+  relayUrl?: string;
+  code?: string;
+  pin?: string;
+  lastUsed: number;
+}
+
 interface Props {
   relayUrl: string;
   onChangeRelayUrl: (url: string) => void;
+  savedPcSessions: SavedPcSession[];
+  onSavePcSession: (session: SavedPcSession) => void;
+  onDeletePcSession: (id: string) => void;
+  onRequestScanLanPc: () => void;
+  pendingLanPc?: { host: string; port: number; token: string; name?: string } | null;
+  onConsumePendingLanPc?: () => void;
 }
 
-export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
+export default function LaptopViewer({
+  relayUrl,
+  onChangeRelayUrl,
+  savedPcSessions,
+  onSavePcSession,
+  onDeletePcSession,
+  onRequestScanLanPc,
+  pendingLanPc,
+  onConsumePendingLanPc,
+}: Props) {
+  const win = Dimensions.get('window');
+  const portraitStageHeight = Math.max(360, Math.round(win.height * 0.48));
+
+  const [pcMode, setPcMode] = useState<'lan' | 'relay'>('lan');
+  const [lanHost, setLanHost] = useState('');
+  const [lanPort, setLanPort] = useState('4789');
+  const [lanToken, setLanToken] = useState('');
+  const [lanName, setLanName] = useState('');
+
   const [sessionCode, setSessionCode] = useState(() => generateCode());
   const [sessionPin, setSessionPin] = useState(() => generatePin());
+
   const [wsState, setWsState] = useState<'idle' | 'waiting' | 'connected' | 'error'>('idle');
-  const [statusMsg, setStatusMsg] = useState('Tap Listen, then enter ID & PIN in laptop Share tab.');
+  const [statusMsg, setStatusMsg] = useState('Connect via LAN Wi-Fi or Relay.');
   const [remoteName, setRemoteName] = useState('');
   const [frameUri, setFrameUri] = useState<string | null>(null);
   const [frameSize, setFrameSize] = useState({ w: 1280, h: 720 });
-  const [stageSize, setStageSize] = useState({ w: 320, h: 200 });
+  const [stageSize, setStageSize] = useState({ w: Math.max(300, win.width - 28), h: portraitStageHeight });
+  const [landscapeMode, setLandscapeMode] = useState(false);
   const [fps, setFps] = useState(0);
 
-  // Remote control state
   const [ctrlGranted, setCtrlGranted] = useState(false);
   const [ctrlPending, setCtrlPending] = useState(false);
   const [rightClickMode, setRightClickMode] = useState(false);
@@ -89,6 +130,18 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
     };
   }, []);
 
+  useEffect(() => {
+    if (pendingLanPc) {
+      setPcMode('lan');
+      setLanHost(pendingLanPc.host);
+      setLanPort(String(pendingLanPc.port));
+      setLanToken(pendingLanPc.token);
+      setLanName(pendingLanPc.name || pendingLanPc.host);
+      connectLan(pendingLanPc.host, pendingLanPc.port, pendingLanPc.token, pendingLanPc.name);
+      onConsumePendingLanPc?.();
+    }
+  }, [pendingLanPc]);
+
   const sendJson = (obj: Record<string, unknown>) => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
@@ -101,25 +154,17 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
     sendJson({ type: 'input', evt });
   };
 
-  const connectViewer = () => {
+  const openViewerSocket = (url: string, label: string, onOpenMsg: string) => {
     disconnect();
-    const cleanCode = sessionCode.replace(/\D/g, '');
-    if (cleanCode.length < 6 || sessionPin.trim().length < 4 || !relayUrl.trim()) {
-      setWsState('error');
-      setStatusMsg('Valid Relay URL, 9-digit ID, and PIN required.');
-      return;
-    }
-
-    const url = buildViewerWsUrl(relayUrl, cleanCode, sessionPin);
     setWsState('waiting');
-    setStatusMsg('Connecting to relay…');
+    setStatusMsg(`Connecting to ${label}…`);
 
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 
     ws.onopen = () => {
-      setStatusMsg('Waiting for laptop to start sharing…');
+      setStatusMsg(onOpenMsg);
     };
 
     ws.onmessage = (ev) => {
@@ -128,34 +173,34 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
           const msg = JSON.parse(ev.data);
           if (msg.type === 'relay-ready') {
             setWsState('waiting');
-            setStatusMsg(`Ready! Enter ${formatCode(cleanCode)} / ${sessionPin} on laptop Share tab.`);
+            setStatusMsg(onOpenMsg);
           } else if (msg.type === 'phone-connected') {
             setWsState('connected');
-            setRemoteName(msg.device || 'Laptop');
+            setRemoteName(msg.device || label);
             if (msg.width && msg.height) setFrameSize({ w: msg.width, h: msg.height });
-            setStatusMsg(`Viewing ${msg.device || 'Laptop'} (view-only)`);
+            setStatusMsg(`Viewing ${msg.device || label}`);
           } else if (msg.type === 'frame-meta') {
             if (msg.width && msg.height) setFrameSize({ w: msg.width, h: msg.height });
           } else if (msg.type === 'control-response') {
             setCtrlPending(false);
             if (msg.accepted) {
               setCtrlGranted(true);
-              setStatusMsg('Control GRANTED — touch screen to control PC');
+              setStatusMsg('Control active');
             } else {
               setCtrlGranted(false);
-              setStatusMsg('Control denied on laptop');
+              setStatusMsg('Control denied');
             }
           } else if (msg.type === 'control-revoked') {
             setCtrlGranted(false);
             setCtrlPending(false);
-            setStatusMsg(msg.reason || 'Control revoked on laptop');
+            setStatusMsg(msg.reason || 'Control revoked');
           } else if (msg.type === 'phone-disconnected') {
             setCtrlGranted(false);
             setCtrlPending(false);
             setWsState('waiting');
             setFrameUri(null);
             setRemoteName('');
-            setStatusMsg('Laptop disconnected. Waiting…');
+            setStatusMsg('Laptop stopped sharing.');
           }
         } catch {}
         return;
@@ -163,28 +208,91 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
 
       if (ev.data instanceof ArrayBuffer) {
         const u8 = new Uint8Array(ev.data);
-        // Skip 'A' 'U' audio packets on viewer display path
         if (u8.length > 7 && u8[0] === 0x41 && u8[1] === 0x55) return;
         framesRef.current += 1;
-        const b64 = arrayBufferToBase64(ev.data);
-        setFrameUri(`data:image/jpeg;base64,${b64}`);
-        if (wsState !== 'connected') setWsState('connected');
+        setFrameUri(`data:image/jpeg;base64,${arrayBufferToBase64(ev.data)}`);
+        setWsState('connected');
       }
     };
 
     ws.onerror = () => {
       setWsState('error');
-      setStatusMsg('Relay connection error.');
+      setStatusMsg('Connection failed. Check IP/URL & sharing status.');
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (wsRef.current === ws) {
         wsRef.current = null;
         setCtrlGranted(false);
         setCtrlPending(false);
         setWsState('idle');
+        if (ev.code === 4001) setStatusMsg('Invalid token or PIN.');
+        else if (ev.code === 4003) setStatusMsg('Blocked: must be on same Wi-Fi network.');
       }
     };
+  };
+
+  const connectLan = (h = lanHost, p = Number(lanPort) || 4789, tok = lanToken, name = lanName) => {
+    const cleanHost = h.trim();
+    const cleanTok = tok.trim();
+    if (!cleanHost || !cleanTok) {
+      setWsState('error');
+      setStatusMsg('Enter laptop IP & LAN share token (or scan QR).');
+      return;
+    }
+    const label = (name || cleanHost).trim();
+    onSavePcSession({
+      id: `lan:${cleanHost}:${p}`,
+      mode: 'lan',
+      name: label,
+      host: cleanHost,
+      port: p,
+      token: cleanTok,
+      lastUsed: Date.now(),
+    });
+    const url = `ws://${cleanHost}:${p}/ws?role=lan-viewer&token=${encodeURIComponent(cleanTok)}&device=BiomechasoftPhone`;
+    openViewerSocket(url, label, 'Waiting for laptop to click Share → LAN…');
+  };
+
+  const connectRelay = (rUrl = relayUrl, code = sessionCode, pin = sessionPin) => {
+    const cleanCode = code.replace(/\D/g, '');
+    if (cleanCode.length < 6 || pin.trim().length < 4 || !rUrl.trim()) {
+      setWsState('error');
+      setStatusMsg('Valid Relay URL, ID & PIN required.');
+      return;
+    }
+    onSavePcSession({
+      id: `relay:${cleanCode}`,
+      mode: 'relay',
+      name: `PC ${formatCode(cleanCode)}`,
+      relayUrl: rUrl.trim(),
+      code: cleanCode,
+      pin: pin.trim(),
+      lastUsed: Date.now(),
+    });
+    const url = buildRelayViewerUrl(rUrl, cleanCode, pin);
+    openViewerSocket(
+      url,
+      formatCode(cleanCode),
+      `Enter ${formatCode(cleanCode)} / ${pin} on laptop Share tab`
+    );
+  };
+
+  const reconnectSaved = (s: SavedPcSession) => {
+    if (s.mode === 'lan' && s.host && s.token) {
+      setPcMode('lan');
+      setLanHost(s.host);
+      setLanPort(String(s.port || 4789));
+      setLanToken(s.token);
+      setLanName(s.name);
+      connectLan(s.host, s.port || 4789, s.token, s.name);
+    } else if (s.mode === 'relay' && s.relayUrl && s.code && s.pin) {
+      setPcMode('relay');
+      onChangeRelayUrl(s.relayUrl);
+      setSessionCode(s.code);
+      setSessionPin(s.pin);
+      connectRelay(s.relayUrl, s.code, s.pin);
+    }
   };
 
   const disconnect = () => {
@@ -195,20 +303,17 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
     const old = wsRef.current;
     wsRef.current = null;
     if (old) {
-      try {
-        old.send(JSON.stringify({ type: 'control-release' }));
-      } catch {}
-      try {
-        old.close(1000, 'Stopped');
-      } catch {}
+      try { old.send(JSON.stringify({ type: 'control-release' })); } catch {}
+      try { old.close(1000, 'Stopped'); } catch {}
     }
     setCtrlGranted(false);
     setCtrlPending(false);
     setFrameUri(null);
     setRemoteName('');
+    setLandscapeMode(false);
     setWsState('idle');
     setFps(0);
-    setStatusMsg('Tap Listen, then enter ID & PIN in laptop Share tab.');
+    setStatusMsg('Connect via LAN Wi-Fi or Relay.');
   };
 
   const toggleControl = () => {
@@ -216,11 +321,11 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
       sendJson({ type: 'control-release' });
       setCtrlGranted(false);
       setCtrlPending(false);
-      setStatusMsg('Released laptop control (view-only)');
+      setStatusMsg('View-only mode');
     } else if (wsState === 'connected') {
       setCtrlPending(true);
       sendJson({ type: 'control-request', fromName: 'Biomechasoft Phone' });
-      setStatusMsg('Asking laptop for control…');
+      setStatusMsg('Waiting for Allow on laptop…');
     }
   };
 
@@ -235,22 +340,16 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
     lastTypedRef.current = next;
     if (!ctrlGranted) return;
     if (next.length > prev.length) {
-      const added = next.slice(prev.length);
-      for (const ch of added) {
-        sendKeyTap(ch);
-      }
+      for (const ch of next.slice(prev.length)) sendKeyTap(ch);
     } else if (next.length < prev.length) {
-      const removed = prev.length - next.length;
-      for (let i = 0; i < removed; i += 1) {
-        sendKeyTap('Backspace');
-      }
+      for (let i = 0; i < prev.length - next.length; i += 1) sendKeyTap('Backspace');
     }
   };
 
-  // Compute exact displayed image rect inside stage (resizeMode="contain")
-  const mapTouchToNormalized = (lx: number, ly: number): { x: number; y: number } => {
-    const sw = Math.max(1, stageSize.w);
-    const sh = Math.max(1, stageSize.h);
+  // Exact contain-rect touch mapping (works identically for portrait AND 90deg rotated landscape!)
+  const mapPoint = (lx: number, ly: number, boxW: number, boxH: number) => {
+    const sw = Math.max(1, boxW);
+    const sh = Math.max(1, boxH);
     const fw = Math.max(1, frameSize.w);
     const fh = Math.max(1, frameSize.h);
     const scale = Math.min(sw / fw, sh / fh);
@@ -258,243 +357,366 @@ export default function LaptopViewer({ relayUrl, onChangeRelayUrl }: Props) {
     const drawH = fh * scale;
     const offsetX = (sw - drawW) / 2;
     const offsetY = (sh - drawH) / 2;
-    const nx = (lx - offsetX) / Math.max(1, drawW);
-    const ny = (ly - offsetY) / Math.max(1, drawH);
     return {
-      x: Math.max(0, Math.min(1, nx)),
-      y: Math.max(0, Math.min(1, ny)),
+      x: Math.max(0, Math.min(1, (lx - offsetX) / Math.max(1, drawW))),
+      y: Math.max(0, Math.min(1, (ly - offsetY) / Math.max(1, drawH))),
     };
   };
 
-  const onStageLayout = (e: LayoutChangeEvent) => {
-    const { width, height } = e.nativeEvent.layout;
-    setStageSize({ w: width, h: height });
-  };
-
-  const handleGrant = (lx: number, ly: number) => {
-    if (!ctrlGranted) return;
-    const pos = mapTouchToNormalized(lx, ly);
-    touchStartRef.current = { x: pos.x, y: pos.y, t: Date.now() };
-    sendInput({ t: 'move', x: pos.x, y: pos.y });
-
-    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-    longPressTimerRef.current = setTimeout(() => {
-      longPressTimerRef.current = null;
-      if (touchStartRef.current) {
-        sendInput({ t: 'down', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
-        sendInput({ t: 'up', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
-        touchStartRef.current = null;
-      }
-    }, 520);
-  };
-
-  const handleMove = (lx: number, ly: number) => {
-    if (!ctrlGranted) return;
-    const now = Date.now();
-    if (now - lastMoveSentRef.current < 35) return;
-    lastMoveSentRef.current = now;
-    const pos = mapTouchToNormalized(lx, ly);
-    if (touchStartRef.current) {
-      const moved = Math.hypot(pos.x - touchStartRef.current.x, pos.y - touchStartRef.current.y);
-      if (moved > 0.025 && longPressTimerRef.current) {
-        clearTimeout(longPressTimerRef.current);
+  const makeResponderHandlers = (boxW: number, boxH: number) => ({
+    onStartShouldSetResponder: () => ctrlGranted,
+    onMoveShouldSetResponder: () => ctrlGranted,
+    onResponderGrant: (e: any) => {
+      if (!ctrlGranted) return;
+      const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
+      touchStartRef.current = { x: pos.x, y: pos.y, t: Date.now() };
+      sendInput({ t: 'move', x: pos.x, y: pos.y });
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = setTimeout(() => {
         longPressTimerRef.current = null;
+        if (touchStartRef.current) {
+          sendInput({ t: 'down', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
+          sendInput({ t: 'up', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
+          touchStartRef.current = null;
+        }
+      }, 500);
+    },
+    onResponderMove: (e: any) => {
+      if (!ctrlGranted) return;
+      const now = Date.now();
+      if (now - lastMoveSentRef.current < 35) return;
+      lastMoveSentRef.current = now;
+      const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
+      if (touchStartRef.current && Math.hypot(pos.x - touchStartRef.current.x, pos.y - touchStartRef.current.y) > 0.025) {
+        if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       }
-    }
-    sendInput({ t: 'move', x: pos.x, y: pos.y });
+      sendInput({ t: 'move', x: pos.x, y: pos.y });
+    },
+    onResponderRelease: (e: any) => {
+      if (!ctrlGranted) return;
+      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start) return;
+      const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
+      if (Math.hypot(pos.x - start.x, pos.y - start.y) < 0.03) {
+        const btn = rightClickMode ? 'right' : 'left';
+        sendInput({ t: 'down', b: btn, x: pos.x, y: pos.y });
+        sendInput({ t: 'up', b: btn, x: pos.x, y: pos.y });
+      }
+    },
+  });
+
+  const onStageLayout = (e: LayoutChangeEvent) => {
+    setStageSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
   };
 
-  const handleRelease = (lx: number, ly: number) => {
-    if (!ctrlGranted) return;
-    if (longPressTimerRef.current) {
-      clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start) return;
-    const pos = mapTouchToNormalized(lx, ly);
-    const moved = Math.hypot(pos.x - start.x, pos.y - start.y);
-    if (moved < 0.03) {
-      const btn = rightClickMode ? 'right' : 'left';
-      sendInput({ t: 'down', b: btn, x: pos.x, y: pos.y });
-      sendInput({ t: 'up', b: btn, x: pos.x, y: pos.y });
-    }
-  };
+  const renderToolbar = (compact = false) => (
+    <View style={[styles.toolbar, compact && styles.toolbarLandscape]}>
+      <Pressable
+        style={[styles.toolBtn, ctrlGranted ? styles.toolDanger : styles.toolAmber]}
+        onPress={toggleControl}
+        disabled={wsState !== 'connected'}
+      >
+        <Ionicons
+          name={ctrlGranted ? 'hand-left' : 'hand-left-outline'}
+          size={15}
+          color={ctrlGranted ? '#fff' : '#191408'}
+        />
+        <Text style={[styles.toolText, ctrlGranted ? { color: '#fff' } : { color: '#191408' }]}>
+          {ctrlGranted ? 'REL' : ctrlPending ? '...' : 'CTRL'}
+        </Text>
+      </Pressable>
+
+      <Pressable
+        style={[styles.toolBtn, rightClickMode && styles.toolActive]}
+        onPress={() => setRightClickMode((v) => !v)}
+        disabled={!ctrlGranted}
+      >
+        <Ionicons name="radio-button-on-outline" size={14} color="#e8ecf2" />
+        <Text style={styles.toolTextLight}>{rightClickMode ? 'R' : 'L'}</Text>
+      </Pressable>
+
+      <Pressable style={styles.toolBtn} onPress={() => sendInput({ t: 'wheel', d: 180 })} disabled={!ctrlGranted}>
+        <Ionicons name="chevron-up" size={16} color="#e8ecf2" />
+      </Pressable>
+      <Pressable style={styles.toolBtn} onPress={() => sendInput({ t: 'wheel', d: -180 })} disabled={!ctrlGranted}>
+        <Ionicons name="chevron-down" size={16} color="#e8ecf2" />
+      </Pressable>
+
+      <Pressable
+        style={[styles.toolBtn, showKeys && styles.toolActive]}
+        onPress={() => setShowKeys((v) => !v)}
+        disabled={!ctrlGranted}
+      >
+        <Ionicons name="keypad-outline" size={15} color="#e8ecf2" />
+      </Pressable>
+
+      <Pressable
+        style={[styles.toolBtn, landscapeMode && styles.toolActive]}
+        onPress={() => setLandscapeMode((v) => !v)}
+      >
+        <Ionicons
+          name={landscapeMode ? 'contract-outline' : 'phone-landscape-outline'}
+          size={15}
+          color="#e8ecf2"
+        />
+      </Pressable>
+    </View>
+  );
+
+  const renderKeyDrawer = () =>
+    showKeys && ctrlGranted ? (
+      <View style={styles.keyDrawer}>
+        <View style={styles.keyRow}>
+          {[
+            { label: 'ESC', k: 'Escape' },
+            { label: 'TAB', k: 'Tab' },
+            { label: 'WIN', k: 'Meta' },
+            { label: 'BKSP', k: 'Backspace' },
+            { label: 'ENT', k: 'Enter' },
+          ].map((item) => (
+            <Pressable key={item.k} style={styles.keyChip} onPress={() => sendKeyTap(item.k)}>
+              <Text style={styles.keyChipText}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <TextInput
+          style={styles.input}
+          placeholder="Type keys to send to laptop…"
+          placeholderTextColor="#697386"
+          value={typeText}
+          onChangeText={handleTypeChange}
+          autoCorrect={false}
+          autoCapitalize="none"
+        />
+      </View>
+    ) : null;
 
   const ledColor =
     wsState === 'connected' ? '#38c98a' : wsState === 'waiting' ? '#e6a832' : wsState === 'error' ? '#d9534f' : '#5c6577';
 
+  // Fullscreen dedicated landscape dimensions (rotated 90deg inside portrait screen)
+  const landW = Math.max(300, win.height - 70);
+  const landH = Math.max(200, win.width - 12);
+
   return (
     <View style={styles.wrap}>
-      {/* Compact Session Card */}
-      <View style={styles.card}>
-        <View style={styles.cardHeader}>
-          <View style={styles.rowCenter}>
-            <View style={[styles.led, { backgroundColor: ledColor }]} />
-            <Text style={styles.cardLabel}>CONTROL LAPTOP</Text>
+      {/* Saved PC Sessions (1-tap reconnect!) */}
+      {wsState === 'idle' && savedPcSessions.length > 0 && (
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.rowCenter}>
+              <Ionicons name="bookmark-outline" size={13} color="#e6a832" />
+              <Text style={styles.cardLabel}>SAVED LAPTOPS</Text>
+            </View>
+            <Text style={styles.countText}>{savedPcSessions.length}</Text>
           </View>
-          {wsState === 'idle' && (
-            <Pressable
-              style={styles.miniBtn}
-              onPress={() => {
-                setSessionCode(generateCode());
-                setSessionPin(generatePin());
-              }}
-            >
-              <Text style={styles.miniBtnText}>↻ NEW</Text>
-            </Pressable>
-          )}
+          <View style={{ gap: 6 }}>
+            {savedPcSessions.map((s) => (
+              <View key={s.id} style={styles.savedRow}>
+                <Ionicons
+                  name={s.mode === 'lan' ? 'wifi-outline' : 'globe-outline'}
+                  size={15}
+                  color="#38c98a"
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.savedName} numberOfLines={1}>{s.name}</Text>
+                  <Text style={styles.savedMeta}>
+                    {s.mode === 'lan' ? `${s.host}:${s.port}` : `ID ${formatCode(s.code || '')}`}
+                  </Text>
+                </View>
+                <Pressable style={styles.connectSmallBtn} onPress={() => reconnectSaved(s)}>
+                  <Ionicons name="play" size={12} color="#191408" />
+                  <Text style={styles.connectSmallText}>GO</Text>
+                </Pressable>
+                <Pressable style={styles.delBtn} onPress={() => onDeletePcSession(s.id)}>
+                  <Ionicons name="trash-outline" size={14} color="#929cae" />
+                </Pressable>
+              </View>
+            ))}
+          </View>
         </View>
+      )}
 
-        <View style={styles.idBox}>
-          <View style={styles.idRow}>
-            <Text style={styles.idKey}>ID</Text>
-            <Text style={styles.idVal}>{formatCode(sessionCode)}</Text>
-          </View>
-          <View style={styles.idRow}>
-            <Text style={styles.idKey}>PIN</Text>
-            <Text style={[styles.idVal, { color: '#38c98a' }]}>{sessionPin}</Text>
-          </View>
-        </View>
-
-        {wsState === 'idle' || wsState === 'error' ? (
-          <>
-            <TextInput
-              style={styles.input}
-              placeholder="Relay URL"
-              placeholderTextColor="#697386"
-              autoCapitalize="none"
-              value={relayUrl}
-              onChangeText={onChangeRelayUrl}
-            />
-            <Pressable style={styles.amberBtn} onPress={connectViewer}>
-              <Text style={styles.amberBtnText}>▶ LISTEN FOR LAPTOP</Text>
-            </Pressable>
-          </>
-        ) : (
-          <View style={styles.statusRow}>
-            <Text style={styles.statusText} numberOfLines={2}>
-              {statusMsg}
-            </Text>
-            <Pressable style={styles.stopBtn} onPress={disconnect}>
-              <Text style={styles.stopBtnText}>■</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
-
-      {/* Live Laptop Viewport */}
-      {wsState !== 'idle' && (
-        <View style={styles.viewerCard}>
-          <View style={styles.viewerBar}>
-            <Text style={styles.viewerTitle} numberOfLines={1}>
-              {remoteName ? `PC: ${remoteName}` : 'WAITING…'}
-            </Text>
-            <Text style={styles.viewerMeta}>
-              {frameSize.w}×{frameSize.h} • {fps}fps
-            </Text>
+      {/* Connect Card */}
+      {wsState === 'idle' || wsState === 'error' ? (
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.rowCenter}>
+              <View style={[styles.led, { backgroundColor: ledColor }]} />
+              <Text style={styles.cardLabel}>CONNECT TO PC</Text>
+            </View>
+            <View style={styles.subTabs}>
+              <Pressable
+                style={[styles.subTab, pcMode === 'lan' && styles.subTabActive]}
+                onPress={() => setPcMode('lan')}
+              >
+                <Ionicons name="wifi-outline" size={12} color={pcMode === 'lan' ? '#191408' : '#929cae'} />
+                <Text style={[styles.subTabText, pcMode === 'lan' && styles.subTabTextActive]}>LAN</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.subTab, pcMode === 'relay' && styles.subTabActive]}
+                onPress={() => setPcMode('relay')}
+              >
+                <Ionicons name="globe-outline" size={12} color={pcMode === 'relay' ? '#191408' : '#929cae'} />
+                <Text style={[styles.subTabText, pcMode === 'relay' && styles.subTabTextActive]}>RELAY</Text>
+              </Pressable>
+            </View>
           </View>
 
-          <View
-            style={[styles.stage, ctrlGranted && styles.stageCtrl]}
-            onLayout={onStageLayout}
-            onStartShouldSetResponder={() => ctrlGranted}
-            onMoveShouldSetResponder={() => ctrlGranted}
-            onResponderGrant={(e) => handleGrant(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-            onResponderMove={(e) => handleMove(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-            onResponderRelease={(e) => handleRelease(e.nativeEvent.locationX, e.nativeEvent.locationY)}
-          >
-            {frameUri ? (
-              <Image
-                source={{ uri: frameUri }}
-                style={styles.frame}
-                resizeMode="contain"
-                fadeDuration={0}
-              />
-            ) : (
-              <Text style={styles.stagePlaceholder}>
-                On laptop Share tab → Online Relay{'\n'}Enter ID {formatCode(sessionCode)} / PIN {sessionPin}
-              </Text>
-            )}
-          </View>
-
-          {/* Compact Control Toolbar */}
-          <View style={styles.toolbar}>
-            <Pressable
-              style={[styles.toolBtn, ctrlGranted ? styles.toolDanger : styles.toolAmber]}
-              onPress={toggleControl}
-              disabled={wsState !== 'connected'}
-            >
-              <Text style={[styles.toolText, ctrlGranted ? { color: '#fff' } : { color: '#191408' }]}>
-                {ctrlGranted ? '✕ REL' : ctrlPending ? '…' : '⊕ CTRL'}
-              </Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, rightClickMode && styles.toolActive]}
-              onPress={() => setRightClickMode((v) => !v)}
-              disabled={!ctrlGranted}
-            >
-              <Text style={styles.toolTextLight}>{rightClickMode ? 'R-CLK' : 'L-CLK'}</Text>
-            </Pressable>
-            <Pressable
-              style={styles.toolBtn}
-              onPress={() => sendInput({ t: 'wheel', d: 180 })}
-              disabled={!ctrlGranted}
-            >
-              <Text style={styles.toolTextLight}>▲</Text>
-            </Pressable>
-            <Pressable
-              style={styles.toolBtn}
-              onPress={() => sendInput({ t: 'wheel', d: -180 })}
-              disabled={!ctrlGranted}
-            >
-              <Text style={styles.toolTextLight}>▼</Text>
-            </Pressable>
-            <Pressable
-              style={[styles.toolBtn, showKeys && styles.toolActive]}
-              onPress={() => setShowKeys((v) => !v)}
-              disabled={!ctrlGranted}
-            >
-              <Text style={styles.toolTextLight}>⌨</Text>
-            </Pressable>
-          </View>
-
-          {/* Compact Keyboard Drawer */}
-          {showKeys && ctrlGranted && (
-            <View style={styles.keyDrawer}>
-              <View style={styles.keyRow}>
-                {[
-                  { label: 'ESC', k: 'Escape' },
-                  { label: 'TAB', k: 'Tab' },
-                  { label: 'WIN', k: 'Meta' },
-                  { label: 'BKSP', k: 'Backspace' },
-                  { label: 'ENTER', k: 'Enter' },
-                ].map((item) => (
-                  <Pressable key={item.k} style={styles.keyChip} onPress={() => sendKeyTap(item.k)}>
-                    <Text style={styles.keyChipText}>{item.label}</Text>
-                  </Pressable>
-                ))}
+          {pcMode === 'lan' ? (
+            <>
+              <View style={styles.inputRow}>
+                <TextInput
+                  style={[styles.input, { flex: 1.5 }]}
+                  placeholder="Laptop IP (192.168.x.x)"
+                  placeholderTextColor="#697386"
+                  value={lanHost}
+                  onChangeText={setLanHost}
+                  autoCapitalize="none"
+                />
+                <TextInput
+                  style={[styles.input, { flex: 0.7 }]}
+                  placeholder="4789"
+                  placeholderTextColor="#697386"
+                  value={lanPort}
+                  onChangeText={setLanPort}
+                  keyboardType="number-pad"
+                />
               </View>
               <TextInput
                 style={styles.input}
-                placeholder="Type here to send keys to laptop…"
+                placeholder="LAN Share Token"
                 placeholderTextColor="#697386"
-                value={typeText}
-                onChangeText={handleTypeChange}
-                autoCorrect={false}
+                value={lanToken}
+                onChangeText={setLanToken}
                 autoCapitalize="none"
               />
-            </View>
+              <View style={styles.btnRow}>
+                <Pressable style={[styles.amberBtn, { flex: 1 }]} onPress={() => connectLan()}>
+                  <Ionicons name="play" size={14} color="#191408" />
+                  <Text style={styles.amberBtnText}>CONNECT LAN</Text>
+                </Pressable>
+                <Pressable style={styles.qrBtn} onPress={onRequestScanLanPc}>
+                  <Ionicons name="qr-code-outline" size={18} color="#e8ecf2" />
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.idBox}>
+                <View style={styles.idRow}>
+                  <Text style={styles.idKey}>ID</Text>
+                  <Text style={styles.idVal}>{formatCode(sessionCode)}</Text>
+                </View>
+                <View style={styles.idRow}>
+                  <Text style={styles.idKey}>PIN</Text>
+                  <Text style={[styles.idVal, { color: '#38c98a' }]}>{sessionPin}</Text>
+                </View>
+              </View>
+              <TextInput
+                style={styles.input}
+                placeholder="Relay URL"
+                placeholderTextColor="#697386"
+                autoCapitalize="none"
+                value={relayUrl}
+                onChangeText={onChangeRelayUrl}
+              />
+              <View style={styles.btnRow}>
+                <Pressable style={[styles.amberBtn, { flex: 1 }]} onPress={() => connectRelay()}>
+                  <Ionicons name="radio-outline" size={14} color="#191408" />
+                  <Text style={styles.amberBtnText}>LISTEN RELAY</Text>
+                </Pressable>
+                <Pressable
+                  style={styles.qrBtn}
+                  onPress={() => {
+                    setSessionCode(generateCode());
+                    setSessionPin(generatePin());
+                  }}
+                >
+                  <Ionicons name="refresh-outline" size={18} color="#e8ecf2" />
+                </Pressable>
+              </View>
+            </>
           )}
+          {wsState === 'error' && <Text style={styles.errText}>{statusMsg}</Text>}
+        </View>
+      ) : (
+        /* Taller Normal Viewport */
+        <View style={styles.viewerCard}>
+          <View style={styles.viewerBar}>
+            <View style={styles.rowCenter}>
+              <View style={[styles.led, { backgroundColor: ledColor }]} />
+              <Text style={styles.viewerTitle} numberOfLines={1}>
+                {remoteName || (pcMode === 'lan' ? 'LAN PC' : 'RELAY PC')}
+              </Text>
+            </View>
+            <View style={styles.rowCenter}>
+              <Text style={styles.viewerMeta}>
+                {frameSize.w}×{frameSize.h} · {fps}fps
+              </Text>
+              <Pressable style={styles.stopIconBtn} onPress={disconnect}>
+                <Ionicons name="stop" size={13} color="#fff" />
+              </Pressable>
+            </View>
+          </View>
+
+          <View
+            style={[styles.stage, { height: portraitStageHeight }, ctrlGranted && styles.stageCtrl]}
+            onLayout={onStageLayout}
+            {...makeResponderHandlers(stageSize.w, stageSize.h)}
+          >
+            {frameUri ? (
+              <Image source={{ uri: frameUri }} style={styles.frame} resizeMode="contain" fadeDuration={0} />
+            ) : (
+              <View style={styles.waitWrap}>
+                <Ionicons name="desktop-outline" size={32} color="#454f62" />
+                <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
+              </View>
+            )}
+          </View>
+
+          {renderToolbar(false)}
+          {renderKeyDrawer()}
         </View>
       )}
+
+      {/* Dedicated Full-Screen Landscape Modal (true 90deg rotated viewport) */}
+      <Modal
+        visible={landscapeMode && wsState !== 'idle'}
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setLandscapeMode(false)}
+      >
+        <View style={styles.landModalRoot}>
+          <View
+            style={[
+              styles.landRotatedContainer,
+              { width: landW, height: landH },
+            ]}
+          >
+            <View
+              style={[styles.landStage, { width: landW, height: landH - 46 }, ctrlGranted && styles.stageCtrl]}
+              {...makeResponderHandlers(landW, landH - 46)}
+            >
+              {frameUri ? (
+                <Image source={{ uri: frameUri }} style={styles.frame} resizeMode="contain" fadeDuration={0} />
+              ) : (
+                <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
+              )}
+            </View>
+            {renderKeyDrawer()}
+            {renderToolbar(true)}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 8 },
+  wrap: { gap: 9 },
   card: {
     backgroundColor: '#21252f',
     borderRadius: 6,
@@ -509,15 +731,44 @@ const styles = StyleSheet.create({
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   led: { width: 8, height: 8, borderRadius: 4 },
   cardLabel: { color: '#e6a832', fontSize: 10.5, fontWeight: '800', letterSpacing: 1, fontFamily: 'monospace' },
-  miniBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 4,
-    borderWidth: 1,
-    borderColor: '#454f62',
+  countText: { color: '#929cae', fontSize: 11, fontFamily: 'monospace', fontWeight: '700' },
+  subTabs: {
+    flexDirection: 'row',
     backgroundColor: '#14171d',
+    borderRadius: 4,
+    padding: 2,
+    borderWidth: 1,
+    borderColor: '#323947',
+    gap: 2,
   },
-  miniBtnText: { color: '#cbd5e1', fontSize: 10, fontWeight: '700', fontFamily: 'monospace' },
+  subTab: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 3 },
+  subTabActive: { backgroundColor: '#e6a832' },
+  subTabText: { color: '#929cae', fontSize: 10, fontWeight: '800', fontFamily: 'monospace' },
+  subTabTextActive: { color: '#191408' },
+  savedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#14171d',
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#323947',
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+  },
+  savedName: { color: '#e8ecf2', fontSize: 12, fontWeight: '700', fontFamily: 'monospace' },
+  savedMeta: { color: '#8f99ab', fontSize: 10, fontFamily: 'monospace' },
+  connectSmallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#e6a832',
+    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  connectSmallText: { color: '#191408', fontSize: 10.5, fontWeight: '900', fontFamily: 'monospace' },
+  delBtn: { padding: 5 },
   idBox: {
     backgroundColor: '#14171d',
     borderRadius: 5,
@@ -530,39 +781,43 @@ const styles = StyleSheet.create({
   idRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   idKey: { color: '#929cae', fontSize: 11, fontFamily: 'monospace', fontWeight: '700' },
   idVal: { color: '#e6a832', fontSize: 15, fontFamily: 'monospace', fontWeight: '800', letterSpacing: 1 },
+  inputRow: { flexDirection: 'row', gap: 6 },
+  btnRow: { flexDirection: 'row', gap: 6 },
   input: {
     backgroundColor: '#14171d',
     borderWidth: 1,
     borderColor: '#454f62',
     borderRadius: 5,
     paddingHorizontal: 9,
-    paddingVertical: 7,
+    paddingVertical: 8,
     color: '#e8ecf2',
     fontSize: 12,
     fontFamily: 'monospace',
   },
   amberBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
     backgroundColor: '#e6a832',
     borderRadius: 5,
     borderWidth: 1,
     borderColor: '#f6cf73',
     borderBottomWidth: 2,
     borderBottomColor: '#8f6514',
-    paddingVertical: 9,
-    alignItems: 'center',
+    paddingVertical: 10,
   },
-  amberBtnText: { color: '#191408', fontSize: 12, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 0.6 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  statusText: { flex: 1, color: '#cbd5e1', fontSize: 11, fontFamily: 'monospace' },
-  stopBtn: {
-    backgroundColor: '#d9534f',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+  amberBtnText: { color: '#191408', fontSize: 12, fontWeight: '900', fontFamily: 'monospace', letterSpacing: 0.6 },
+  qrBtn: {
+    width: 44,
     borderRadius: 5,
+    backgroundColor: '#2c3240',
     borderWidth: 1,
-    borderColor: '#ea7875',
+    borderColor: '#454f62',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  stopBtnText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  errText: { color: '#fca5a5', fontSize: 11, fontFamily: 'monospace' },
   viewerCard: {
     backgroundColor: '#191c23',
     borderRadius: 6,
@@ -575,44 +830,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingVertical: 6,
     backgroundColor: '#252a34',
     borderBottomWidth: 1,
     borderBottomColor: '#090a0d',
   },
-  viewerTitle: { color: '#f3e4b8', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace', maxWidth: '60%' },
+  viewerTitle: { color: '#f3e4b8', fontSize: 11, fontWeight: '800', fontFamily: 'monospace', maxWidth: 150 },
   viewerMeta: { color: '#e6a832', fontSize: 10, fontFamily: 'monospace' },
+  stopIconBtn: {
+    backgroundColor: '#d9534f',
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: 4,
+    marginLeft: 4,
+  },
   stage: {
     width: '100%',
-    height: 230,
     backgroundColor: '#0b0d11',
     alignItems: 'center',
     justifyContent: 'center',
     borderBottomWidth: 1,
     borderBottomColor: '#323947',
   },
-  stageCtrl: {
-    borderWidth: 2,
-    borderColor: '#d9534f',
-  },
+  stageCtrl: { borderWidth: 2, borderColor: '#d9534f' },
   frame: { width: '100%', height: '100%' },
-  stagePlaceholder: {
-    color: '#929cae',
-    fontSize: 11,
-    fontFamily: 'monospace',
-    textAlign: 'center',
-    lineHeight: 17,
-    paddingHorizontal: 12,
-  },
-  toolbar: {
-    flexDirection: 'row',
-    gap: 4,
-    padding: 6,
-    backgroundColor: '#21252f',
-  },
+  waitWrap: { alignItems: 'center', gap: 10, paddingHorizontal: 16 },
+  stagePlaceholder: { color: '#929cae', fontSize: 11.5, fontFamily: 'monospace', textAlign: 'center', lineHeight: 17 },
+  toolbar: { flexDirection: 'row', gap: 4, padding: 6, backgroundColor: '#21252f' },
+  toolbarLandscape: { paddingHorizontal: 8, paddingVertical: 5, backgroundColor: '#191c23' },
   toolBtn: {
     flex: 1,
-    paddingVertical: 7,
+    flexDirection: 'row',
+    gap: 4,
+    paddingVertical: 8,
     borderRadius: 4,
     backgroundColor: '#2c3240',
     borderWidth: 1,
@@ -623,19 +873,13 @@ const styles = StyleSheet.create({
   toolAmber: { backgroundColor: '#e6a832', borderColor: '#f6cf73' },
   toolDanger: { backgroundColor: '#d9534f', borderColor: '#ea7875' },
   toolActive: { backgroundColor: '#233349', borderColor: '#3b82d6' },
-  toolText: { fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
+  toolText: { fontSize: 10.5, fontWeight: '900', fontFamily: 'monospace' },
   toolTextLight: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
-  keyDrawer: {
-    padding: 6,
-    gap: 6,
-    backgroundColor: '#191c23',
-    borderTopWidth: 1,
-    borderTopColor: '#323947',
-  },
+  keyDrawer: { padding: 6, gap: 6, backgroundColor: '#191c23', borderTopWidth: 1, borderTopColor: '#323947' },
   keyRow: { flexDirection: 'row', gap: 4 },
   keyChip: {
     flex: 1,
-    paddingVertical: 6,
+    paddingVertical: 7,
     borderRadius: 4,
     backgroundColor: '#2c3240',
     borderWidth: 1,
@@ -643,4 +887,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   keyChipText: { color: '#e6a832', fontSize: 9.5, fontWeight: '800', fontFamily: 'monospace' },
+  landModalRoot: {
+    flex: 1,
+    backgroundColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  landRotatedContainer: {
+    transform: [{ rotate: '90deg' }],
+    backgroundColor: '#0b0d11',
+    justifyContent: 'space-between',
+  },
+  landStage: {
+    backgroundColor: '#000',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });
