@@ -48,6 +48,20 @@ function readStore() {
     data.lanShareToken = crypto.randomBytes(16).toString('hex');
     dirty = true;
   }
+  if (!Array.isArray(data.slotTokens) || data.slotTokens.length < 4) {
+    data.slotTokens = Array.from({ length: 4 }, (_, i) =>
+      (Array.isArray(data.slotTokens) && data.slotTokens[i]) || crypto.randomBytes(16).toString('hex')
+    );
+    dirty = true;
+  }
+  if (!Array.isArray(data.trustedControllers)) {
+    data.trustedControllers = [];
+    dirty = true;
+  }
+  if (!Array.isArray(data.trustedHosts)) {
+    data.trustedHosts = [];
+    dirty = true;
+  }
   if (dirty) writeStore(data);
   return data;
 }
@@ -270,6 +284,80 @@ ipcMain.handle('peers:remove', (_ev, deviceId) => {
   return store.peers;
 });
 
+ipcMain.handle('trust:get', () => {
+  const store = readStore();
+  return {
+    trustedControllers: store.trustedControllers || [],
+    trustedHosts: store.trustedHosts || [],
+  };
+});
+
+ipcMain.handle('trust:grantController', (_ev, entry) => {
+  const store = readStore();
+  const peerId = String(entry?.peerId || '').trim().slice(0, 64);
+  if (!peerId) return store.trustedControllers;
+  const peerName = String(entry?.peerName || 'Device').trim().slice(0, 48);
+  const trustToken = String(entry?.trustToken || crypto.randomBytes(16).toString('hex')).trim();
+  const existing = store.trustedControllers.find((c) => c.peerId === peerId);
+  const now = Date.now();
+  if (existing) {
+    existing.peerName = peerName || existing.peerName;
+    existing.trustToken = trustToken;
+    existing.controlGranted = true;
+    existing.lastSeenAt = now;
+  } else {
+    store.trustedControllers.unshift({ peerId, peerName, trustToken, controlGranted: true, lastSeenAt: now });
+  }
+  store.trustedControllers = store.trustedControllers.slice(0, 50);
+  writeStore(store);
+  return store.trustedControllers;
+});
+
+ipcMain.handle('trust:revokeController', (_ev, peerId) => {
+  const store = readStore();
+  const clean = String(peerId || '').trim();
+  const entry = store.trustedControllers.find((c) => c.peerId === clean);
+  if (entry) {
+    entry.controlGranted = false;
+    entry.revokedAt = Date.now();
+  }
+  writeStore(store);
+  return store.trustedControllers;
+});
+
+ipcMain.handle('trust:removeController', (_ev, peerId) => {
+  const store = readStore();
+  const clean = String(peerId || '').trim();
+  store.trustedControllers = store.trustedControllers.filter((c) => c.peerId !== clean);
+  writeStore(store);
+  return store.trustedControllers;
+});
+
+ipcMain.handle('trust:saveHost', (_ev, entry) => {
+  const store = readStore();
+  const peerId = String(entry?.peerId || '').trim().slice(0, 64);
+  if (!peerId) return store.trustedHosts;
+  const existing = store.trustedHosts.find((h) => h.peerId === peerId);
+  const now = Date.now();
+  const record = {
+    peerId,
+    peerName: String(entry?.peerName || 'Host').trim().slice(0, 48),
+    trustToken: String(entry?.trustToken || ''),
+    mode: entry?.mode || 'online',
+    host: entry?.host || '',
+    port: Number(entry?.port) || 0,
+    token: String(entry?.token || ''),
+    hostType: entry?.hostType || 'phone',
+    controlGranted: Boolean(entry?.controlGranted),
+    lastSeenAt: now,
+  };
+  if (existing) Object.assign(existing, record);
+  else store.trustedHosts.unshift(record);
+  store.trustedHosts = store.trustedHosts.slice(0, 50);
+  writeStore(store);
+  return store.trustedHosts;
+});
+
 ipcMain.handle('window:focus', () => {
   if (!mainWindow) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -320,9 +408,16 @@ async function createWindow() {
   const serverOpts = {
     autoOpenBrowser: false,
     lanShareToken: store.lanShareToken,
+    slotTokens: store.slotTokens,
     onLanShareTokenChange: (newTok) => {
       const s = readStore();
       s.lanShareToken = newTok;
+      writeStore(s);
+    },
+    onSlotTokenChange: (slotId, newTok) => {
+      const s = readStore();
+      if (!Array.isArray(s.slotTokens)) s.slotTokens = [];
+      s.slotTokens[slotId - 1] = newTok;
       writeStore(s);
     },
   };

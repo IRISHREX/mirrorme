@@ -53,7 +53,8 @@ function buildRelayViewerUrl(relayUrl: string, code: string, pin: string): strin
 
 export interface SavedPcSession {
   id: string;
-  mode: 'lan' | 'relay';
+  mode: 'lan' | 'lan-phone' | 'relay';
+  hostType?: 'laptop' | 'phone';
   name: string;
   host?: string;
   port?: number;
@@ -61,21 +62,27 @@ export interface SavedPcSession {
   relayUrl?: string;
   code?: string;
   pin?: string;
+  trustToken?: string;
+  controlGranted?: boolean;
   lastUsed: number;
 }
 
 interface Props {
+  controllerId: string;
+  controllerName: string;
   relayUrl: string;
   onChangeRelayUrl: (url: string) => void;
   savedPcSessions: SavedPcSession[];
   onSavePcSession: (session: SavedPcSession) => void;
   onDeletePcSession: (id: string) => void;
   onRequestScanLanPc: () => void;
-  pendingLanPc?: { host: string; port: number; token: string; name?: string } | null;
+  pendingLanPc?: { mode?: 'lan-pc' | 'lan-phone'; host: string; port: number; token: string; name?: string } | null;
   onConsumePendingLanPc?: () => void;
 }
 
 export default function LaptopViewer({
+  controllerId,
+  controllerName,
   relayUrl,
   onChangeRelayUrl,
   savedPcSessions,
@@ -108,9 +115,12 @@ export default function LaptopViewer({
 
   const [ctrlGranted, setCtrlGranted] = useState(false);
   const [ctrlPending, setCtrlPending] = useState(false);
+  const [hostType, setHostType] = useState<'laptop' | 'phone'>('laptop');
   const [rightClickMode, setRightClickMode] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [typeText, setTypeText] = useState('');
+
+  const activeSessionRef = useRef<SavedPcSession | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const framesRef = useRef(0);
@@ -137,7 +147,13 @@ export default function LaptopViewer({
       setLanPort(String(pendingLanPc.port));
       setLanToken(pendingLanPc.token);
       setLanName(pendingLanPc.name || pendingLanPc.host);
-      connectLan(pendingLanPc.host, pendingLanPc.port, pendingLanPc.token, pendingLanPc.name);
+      connectLan(
+        pendingLanPc.host,
+        pendingLanPc.port,
+        pendingLanPc.token,
+        pendingLanPc.name,
+        pendingLanPc.mode === 'lan-phone' ? 'lan-phone' : 'lan'
+      );
       onConsumePendingLanPc?.();
     }
   }, [pendingLanPc]);
@@ -177,30 +193,59 @@ export default function LaptopViewer({
           } else if (msg.type === 'phone-connected') {
             setWsState('connected');
             setRemoteName(msg.device || label);
+            if (msg.hostType === 'phone' || msg.hostType === 'laptop') setHostType(msg.hostType);
             if (msg.width && msg.height) setFrameSize({ w: msg.width, h: msg.height });
             setStatusMsg(`Viewing ${msg.device || label}`);
+            const cur = activeSessionRef.current;
+            if (cur?.trustToken && cur?.controlGranted) {
+              setCtrlPending(true);
+              ws.send(JSON.stringify({
+                type: 'control-request',
+                fromName: controllerName,
+                peerId: controllerId,
+                trustToken: cur.trustToken,
+              }));
+            }
           } else if (msg.type === 'frame-meta') {
             if (msg.width && msg.height) setFrameSize({ w: msg.width, h: msg.height });
           } else if (msg.type === 'control-response') {
             setCtrlPending(false);
             if (msg.accepted) {
               setCtrlGranted(true);
-              setStatusMsg('Control active');
+              setStatusMsg(msg.autoGranted ? 'Trusted control active' : 'Control active (saved)');
+              const cur = activeSessionRef.current;
+              if (cur && msg.trustToken) {
+                const updated: SavedPcSession = {
+                  ...cur,
+                  trustToken: msg.trustToken,
+                  controlGranted: true,
+                  name: msg.hostName || cur.name,
+                  lastUsed: Date.now(),
+                };
+                activeSessionRef.current = updated;
+                onSavePcSession(updated);
+              }
             } else {
               setCtrlGranted(false);
-              setStatusMsg('Control denied');
+              setStatusMsg(msg.reason || 'Control denied');
             }
           } else if (msg.type === 'control-revoked') {
             setCtrlGranted(false);
             setCtrlPending(false);
-            setStatusMsg(msg.reason || 'Control revoked');
+            setStatusMsg(msg.reason || 'Control revoked by host');
+            const cur = activeSessionRef.current;
+            if (cur) {
+              const updated: SavedPcSession = { ...cur, controlGranted: false, lastUsed: Date.now() };
+              activeSessionRef.current = updated;
+              onSavePcSession(updated);
+            }
           } else if (msg.type === 'phone-disconnected') {
             setCtrlGranted(false);
             setCtrlPending(false);
             setWsState('waiting');
             setFrameUri(null);
             setRemoteName('');
-            setStatusMsg('Laptop stopped sharing.');
+            setStatusMsg('Host stopped sharing.');
           }
         } catch {}
         return;
@@ -232,26 +277,47 @@ export default function LaptopViewer({
     };
   };
 
-  const connectLan = (h = lanHost, p = Number(lanPort) || 4789, tok = lanToken, name = lanName) => {
+  const connectLan = (
+    h = lanHost,
+    p = Number(lanPort) || 4789,
+    tok = lanToken,
+    name = lanName,
+    kind: 'lan' | 'lan-phone' = 'lan'
+  ) => {
     const cleanHost = h.trim();
     const cleanTok = tok.trim();
     if (!cleanHost || !cleanTok) {
       setWsState('error');
-      setStatusMsg('Enter laptop IP & LAN share token (or scan QR).');
+      setStatusMsg('Enter Host IP & token (or scan QR).');
       return;
     }
     const label = (name || cleanHost).trim();
-    onSavePcSession({
-      id: `lan:${cleanHost}:${p}`,
-      mode: 'lan',
+    const id = `${kind}:${cleanHost}:${p}`;
+    const existing = savedPcSessions.find((s) => s.id === id);
+    const session: SavedPcSession = {
+      id,
+      mode: kind,
+      hostType: kind === 'lan-phone' ? 'phone' : 'laptop',
       name: label,
       host: cleanHost,
       port: p,
       token: cleanTok,
+      trustToken: existing?.trustToken,
+      controlGranted: existing?.controlGranted,
       lastUsed: Date.now(),
-    });
-    const url = `ws://${cleanHost}:${p}/ws?role=lan-viewer&token=${encodeURIComponent(cleanTok)}&device=BiomechasoftPhone`;
-    openViewerSocket(url, label, 'Waiting for laptop to click Share → LAN…');
+    };
+    activeSessionRef.current = session;
+    setHostType(kind === 'lan-phone' ? 'phone' : 'laptop');
+    onSavePcSession(session);
+    const url =
+      kind === 'lan-phone'
+        ? `ws://${cleanHost}:${p}/?token=${encodeURIComponent(cleanTok)}&device=${encodeURIComponent(controllerName)}`
+        : `ws://${cleanHost}:${p}/ws?role=lan-viewer&token=${encodeURIComponent(cleanTok)}&device=${encodeURIComponent(controllerName)}`;
+    openViewerSocket(
+      url,
+      label,
+      kind === 'lan-phone' ? 'Connecting to Host Phone over Wi-Fi…' : 'Waiting for laptop to start Host → Wi-Fi…'
+    );
   };
 
   const connectRelay = (rUrl = relayUrl, code = sessionCode, pin = sessionPin) => {
@@ -261,31 +327,38 @@ export default function LaptopViewer({
       setStatusMsg('Valid Relay URL, ID & PIN required.');
       return;
     }
-    onSavePcSession({
-      id: `relay:${cleanCode}`,
+    const id = `relay:${cleanCode}`;
+    const existing = savedPcSessions.find((s) => s.id === id);
+    const session: SavedPcSession = {
+      id,
       mode: 'relay',
-      name: `PC ${formatCode(cleanCode)}`,
+      hostType: existing?.hostType || 'laptop',
+      name: existing?.name || `Host ${formatCode(cleanCode)}`,
       relayUrl: rUrl.trim(),
       code: cleanCode,
       pin: pin.trim(),
+      trustToken: existing?.trustToken,
+      controlGranted: existing?.controlGranted,
       lastUsed: Date.now(),
-    });
+    };
+    activeSessionRef.current = session;
+    onSavePcSession(session);
     const url = buildRelayViewerUrl(rUrl, cleanCode, pin);
     openViewerSocket(
       url,
       formatCode(cleanCode),
-      `Enter ${formatCode(cleanCode)} / ${pin} on laptop Share tab`
+      `Waiting for Host (${formatCode(cleanCode)})…`
     );
   };
 
   const reconnectSaved = (s: SavedPcSession) => {
-    if (s.mode === 'lan' && s.host && s.token) {
+    if ((s.mode === 'lan' || s.mode === 'lan-phone') && s.host && s.token) {
       setPcMode('lan');
       setLanHost(s.host);
-      setLanPort(String(s.port || 4789));
+      setLanPort(String(s.port || (s.mode === 'lan-phone' ? 4790 : 4789)));
       setLanToken(s.token);
       setLanName(s.name);
-      connectLan(s.host, s.port || 4789, s.token, s.name);
+      connectLan(s.host, s.port || (s.mode === 'lan-phone' ? 4790 : 4789), s.token, s.name, s.mode);
     } else if (s.mode === 'relay' && s.relayUrl && s.code && s.pin) {
       setPcMode('relay');
       onChangeRelayUrl(s.relayUrl);
@@ -324,8 +397,14 @@ export default function LaptopViewer({
       setStatusMsg('View-only mode');
     } else if (wsState === 'connected') {
       setCtrlPending(true);
-      sendJson({ type: 'control-request', fromName: 'Biomechasoft Phone' });
-      setStatusMsg('Waiting for Allow on laptop…');
+      const savedTok = activeSessionRef.current?.trustToken || '';
+      sendJson({
+        type: 'control-request',
+        fromName: controllerName,
+        peerId: controllerId,
+        trustToken: savedTok,
+      });
+      setStatusMsg(savedTok ? 'Reconnecting with saved permission…' : 'Waiting for Allow on host (one-time)…');
     }
   };
 
@@ -451,6 +530,32 @@ export default function LaptopViewer({
       >
         <Ionicons name="keypad-outline" size={15} color="#e8ecf2" />
       </Pressable>
+
+      {hostType === 'phone' && (
+        <>
+          <Pressable
+            style={styles.toolBtn}
+            onPress={() => sendJson({ type: 'android-action', global: 'back' })}
+            disabled={!ctrlGranted}
+          >
+            <Ionicons name="chevron-back" size={15} color="#e8ecf2" />
+          </Pressable>
+          <Pressable
+            style={styles.toolBtn}
+            onPress={() => sendJson({ type: 'android-action', global: 'home' })}
+            disabled={!ctrlGranted}
+          >
+            <Ionicons name="ellipse-outline" size={13} color="#e8ecf2" />
+          </Pressable>
+          <Pressable
+            style={styles.toolBtn}
+            onPress={() => sendJson({ type: 'android-action', global: 'recents' })}
+            disabled={!ctrlGranted}
+          >
+            <Ionicons name="square-outline" size={12} color="#e8ecf2" />
+          </Pressable>
+        </>
+      )}
 
       <Pressable
         style={[styles.toolBtn, landscapeMode && styles.toolActive]}

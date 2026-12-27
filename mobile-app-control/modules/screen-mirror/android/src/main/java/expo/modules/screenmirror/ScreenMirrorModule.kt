@@ -17,6 +17,7 @@ class StartMirrorOptionsRecord : Record {
   @Field var port: Int = 4789
   @Field var token: String? = null
   @Field var wsUrl: String? = null
+  @Field var hostMode: String? = "client"
   @Field var deviceName: String? = null
   @Field var fps: Int = 15
   @Field var quality: Int = 65
@@ -43,10 +44,14 @@ class ScreenMirrorModule : Module() {
       )
     }
 
-    fun emitControlRequest(fromName: String) {
+    fun emitControlRequest(fromName: String, peerId: String = "", trustToken: String = "") {
       activeModule?.sendEvent(
         "onControlRequest",
-        mapOf("fromName" to fromName)
+        mapOf(
+          "fromName" to fromName,
+          "peerId" to peerId,
+          "trustToken" to trustToken
+        )
       )
     }
 
@@ -136,6 +141,7 @@ class ScreenMirrorModule : Module() {
         putExtra(ScreenMirrorService.EXTRA_PORT, options.port)
         putExtra(ScreenMirrorService.EXTRA_TOKEN, options.token ?: "")
         putExtra(ScreenMirrorService.EXTRA_WS_URL, options.wsUrl ?: "")
+        putExtra(ScreenMirrorService.EXTRA_HOST_MODE, options.hostMode ?: "client")
         putExtra(ScreenMirrorService.EXTRA_DEVICE, options.deviceName ?: Build.MODEL)
         putExtra(ScreenMirrorService.EXTRA_FPS, options.fps)
         putExtra(ScreenMirrorService.EXTRA_QUALITY, options.quality)
@@ -204,6 +210,67 @@ class ScreenMirrorModule : Module() {
 
     Function("isRemoteControlAllowed") {
       ScreenMirrorService.instance?.isRemoteControlAllowed() ?: false
+    }
+
+    Function("getHostIdentity") {
+      val context = appContext.reactContext
+      if (context == null) {
+        mapOf(
+          "deviceId" to "000000000",
+          "hostToken" to "",
+          "deviceName" to (Build.MODEL ?: "Android Phone"),
+          "localIp" to "127.0.0.1",
+          "lanPort" to ScreenMirrorService.LAN_SERVER_PORT
+        )
+      } else {
+        mapOf(
+          "deviceId" to TrustStore.getDeviceId(context),
+          "hostToken" to TrustStore.getHostToken(context),
+          "deviceName" to TrustStore.getDeviceName(context),
+          "localIp" to TrustStore.getLocalIpAddress(),
+          "lanPort" to ScreenMirrorService.LAN_SERVER_PORT
+        )
+      }
+    }
+
+    Function("regenerateHostToken") {
+      val context = appContext.reactContext ?: return@Function ""
+      TrustStore.regenerateHostToken(context)
+    }
+
+    Function("getTrustedControllers") {
+      val context = appContext.reactContext ?: return@Function emptyList<Map<String, Any>>()
+      val arr = TrustStore.getTrustedControllers(context)
+      val out = mutableListOf<Map<String, Any>>()
+      for (i in 0 until arr.length()) {
+        val o = arr.optJSONObject(i) ?: continue
+        out.add(
+          mapOf(
+            "peerId" to o.optString("peerId"),
+            "peerName" to o.optString("peerName"),
+            "trustToken" to o.optString("trustToken"),
+            "controlGranted" to o.optBoolean("controlGranted", false),
+            "lastSeenAt" to o.optLong("lastSeenAt", 0L)
+          )
+        )
+      }
+      out
+    }
+
+    AsyncFunction("revokeTrustedController") { peerId: String ->
+      val context = appContext.reactContext
+      if (context != null) {
+        TrustStore.revokeController(context, peerId)
+        ScreenMirrorService.instance?.revokeIfActivePeer(peerId, "Revoked on host phone")
+      }
+    }
+
+    AsyncFunction("removeTrustedController") { peerId: String ->
+      val context = appContext.reactContext
+      if (context != null) {
+        TrustStore.removeController(context, peerId)
+        ScreenMirrorService.instance?.revokeIfActivePeer(peerId, "Removed on host phone")
+      }
     }
   }
 }

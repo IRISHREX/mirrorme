@@ -16,11 +16,28 @@ export interface StartMirrorOptions {
   port?: number;
   token?: string;
   wsUrl?: string;
+  hostMode?: 'client' | 'lan-server';
   deviceName?: string;
   fps?: number;
   quality?: number;
   maxWidth?: number;
   audioMode?: AudioMode;
+}
+
+export interface HostIdentity {
+  deviceId: string;
+  hostToken: string;
+  deviceName: string;
+  localIp: string;
+  lanPort: number;
+}
+
+export interface TrustedController {
+  peerId: string;
+  peerName: string;
+  trustToken: string;
+  controlGranted: boolean;
+  lastSeenAt: number;
 }
 
 export interface MirrorStatusEvent {
@@ -30,6 +47,8 @@ export interface MirrorStatusEvent {
 
 export interface ControlRequestEvent {
   fromName: string;
+  peerId?: string;
+  trustToken?: string;
 }
 
 export interface ControlStateEvent {
@@ -53,6 +72,11 @@ interface NativeScreenMirrorModule {
   openAccessibilitySettings(): Promise<void>;
   setRemoteControlAllowed(allowed: boolean, reason?: string): Promise<void>;
   isRemoteControlAllowed(): boolean;
+  getHostIdentity(): HostIdentity;
+  regenerateHostToken(): string;
+  getTrustedControllers(): TrustedController[];
+  revokeTrustedController(peerId: string): Promise<void>;
+  removeTrustedController(peerId: string): Promise<void>;
 }
 
 const NativeModule = requireOptionalNativeModule<NativeScreenMirrorModule>('ScreenMirror');
@@ -104,6 +128,17 @@ const ScreenMirror: NativeScreenMirrorModule = NativeModule ?? {
   isRemoteControlAllowed() {
     return false;
   },
+  getHostIdentity() {
+    return { deviceId: '000000000', hostToken: '', deviceName: 'Android Phone', localIp: '127.0.0.1', lanPort: 4790 };
+  },
+  regenerateHostToken() {
+    return '';
+  },
+  getTrustedControllers() {
+    return [];
+  },
+  async revokeTrustedController() {},
+  async removeTrustedController() {},
 };
 
 export default ScreenMirror;

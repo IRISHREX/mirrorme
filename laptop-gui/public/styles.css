@@ -660,3 +660,29 @@ input[type='range'] { width: 100%; accent-color: var(--amber); cursor: pointer; 
   box-shadow: 0 3px 0 #090a0d;
 }
 .toast.show { opacity: 1; transform: translateY(0); }
+
+/* Role Switch: Controller / Host */
+.role-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: var(--bg-recess);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 3px;
+}
+.role-btn {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 6px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.role-btn.active {
+  background: var(--amber);
+  color: #191408;
+}

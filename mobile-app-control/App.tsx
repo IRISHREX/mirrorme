@@ -8,6 +8,7 @@ import {
   Pressable,
   SafeAreaView,
   ScrollView,
+  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -19,7 +20,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import ScreenMirror, {
   AudioMode,
+  HostIdentity,
   MirrorStatus,
+  TrustedController,
   addAccessibilityStatusListener,
   addControlRequestListener,
   addControlStateListener,
@@ -27,8 +30,10 @@ import ScreenMirror, {
   isNativeMirrorAvailable,
 } from './modules/screen-mirror/src';
 import LaptopViewer, { SavedPcSession } from './components/LaptopViewer';
+import QrBox from './components/QrBox';
 
-type AppMode = 'local' | 'online' | 'pc';
+type Role = 'host' | 'controller';
+type HostNetMode = 'wifi' | 'online';
 type QualityPreset = 'fast' | 'balanced' | 'sharp';
 
 interface LocalPairing {
@@ -48,7 +53,7 @@ interface OnlinePairing {
 }
 
 interface LanPcPairing {
-  mode: 'lan-pc';
+  mode: 'lan-pc' | 'lan-phone';
   host: string;
   port: number;
   token: string;
@@ -85,17 +90,17 @@ function parsePairingString(raw: string): AnyScannedQr | null {
     const parsed = JSON.parse(raw.trim());
     if (
       parsed &&
-      parsed.mode === 'lan-pc' &&
+      (parsed.mode === 'lan-pc' || parsed.mode === 'lan-phone') &&
       typeof parsed.host === 'string' &&
       parsed.port &&
       typeof parsed.token === 'string'
     ) {
       return {
-        mode: 'lan-pc',
+        mode: parsed.mode,
         host: parsed.host.trim(),
         port: Number(parsed.port),
         token: parsed.token.trim(),
-        name: parsed.name || 'Laptop',
+        name: parsed.name || (parsed.mode === 'lan-phone' ? 'Host Phone' : 'Laptop'),
       };
     }
     if (
@@ -140,16 +145,27 @@ function buildOnlineWsUrl(relayUrl: string, code: string, pin: string, deviceNam
 
 export default function App() {
   const [permission, requestPermission] = useCameraPermissions();
-  const [appMode, setAppMode] = useState<AppMode>('local');
+  const [role, setRole] = useState<Role>('host');
+  const [hostNetMode, setHostNetMode] = useState<HostNetMode>('wifi');
   const [scanning, setScanning] = useState(false);
   const [pairing, setPairing] = useState<PairingTarget | null>(null);
   const [status, setStatus] = useState<MirrorStatus>('idle');
-  const [statusMsg, setStatusMsg] = useState('Scan QR or tap a saved session.');
+  const [statusMsg, setStatusMsg] = useState('Choose Host (share) or Controller (connect).');
   const [preset, setPreset] = useState<QualityPreset>('balanced');
   const [audioMode, setAudioMode] = useState<AudioMode>('both');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [controlAllowed, setControlAllowed] = useState(false);
   const [controlHelperName, setControlHelperName] = useState('');
+
+  // Persistent Host Identity & Trusted Controllers
+  const [hostIdentity, setHostIdentity] = useState<HostIdentity>({
+    deviceId: '000000000',
+    hostToken: '',
+    deviceName: `Android ${Platform.Version}`,
+    localIp: '127.0.0.1',
+    lanPort: 4790,
+  });
+  const [trustedControllers, setTrustedControllers] = useState<TrustedController[]>([]);
 
   // Saved sessions (persisted in AsyncStorage)
   const [savedMirrors, setSavedMirrors] = useState<SavedMirrorSession[]>([]);
@@ -228,31 +244,35 @@ export default function App() {
   };
 
   useEffect(() => {
-    const refreshA11y = () => {
+    const refreshNativeState = () => {
       try {
         setAccessibilityEnabled(ScreenMirror.isAccessibilityEnabled());
         setControlAllowed(ScreenMirror.isRemoteControlAllowed());
+        setHostIdentity(ScreenMirror.getHostIdentity());
+        setTrustedControllers(ScreenMirror.getTrustedControllers());
       } catch {}
     };
-    refreshA11y();
+    refreshNativeState();
 
     const sub = addStatusListener((event) => {
       setStatus(event.state);
       if (event.message) setStatusMsg(event.message);
     });
     const reqSub = addControlRequestListener((event) => {
-      const fromName = event.fromName || 'Helper';
+      const fromName = event.fromName || 'Controller';
       Alert.alert(
-        'Remote Control Request',
-        `${fromName} wants to control your phone (taps, swipes, Back/Home, typing).\n\nRevoke anytime from app or notification.`,
+        'Allow Remote Control? (One-Time)',
+        `${fromName} wants to control this phone (taps, swipes, Back/Home, typing).\n\nIf allowed, it stays trusted until you tap Revoke.`,
         [
           { text: 'Deny', style: 'cancel', onPress: () => void ScreenMirror.setRemoteControlAllowed(false, 'denied') },
           {
-            text: 'Allow Control',
+            text: 'Allow & Save',
             style: 'destructive',
             onPress: () => {
               setControlHelperName(fromName);
-              void ScreenMirror.setRemoteControlAllowed(true, 'allowed');
+              void ScreenMirror.setRemoteControlAllowed(true, 'allowed').then(() => {
+                try { setTrustedControllers(ScreenMirror.getTrustedControllers()); } catch {}
+              });
             },
           },
         ],
@@ -263,10 +283,11 @@ export default function App() {
       setControlAllowed(event.allowed);
       if (!event.allowed) setControlHelperName('');
       if (event.reason) setStatusMsg(event.reason);
+      try { setTrustedControllers(ScreenMirror.getTrustedControllers()); } catch {}
     });
     const a11ySub = addAccessibilityStatusListener((event) => setAccessibilityEnabled(event.enabled));
     const appStateSub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') refreshA11y();
+      if (nextState === 'active') refreshNativeState();
     });
 
     return () => {
@@ -347,23 +368,73 @@ export default function App() {
     scanLocked.current = true;
     setScanning(false);
 
-    if (parsed.mode === 'lan-pc') {
-      setAppMode('pc');
+    if (parsed.mode === 'lan-pc' || parsed.mode === 'lan-phone') {
+      setRole('controller');
       setPendingLanPc(parsed);
       return;
     }
 
-    setAppMode(parsed.mode);
-    setPairing(parsed);
-    if (parsed.mode === 'online') {
-      handleRelayUrlChange(parsed.relayUrl);
-      setSessionCode(parsed.code);
-      setSessionPin(parsed.pin);
+    const mirrorTarget = parsed as PairingTarget;
+    setRole('host');
+    setHostNetMode(mirrorTarget.mode === 'online' ? 'online' : 'wifi');
+    setPairing(mirrorTarget);
+    if (mirrorTarget.mode === 'online') {
+      handleRelayUrlChange(mirrorTarget.relayUrl);
+      setSessionCode(mirrorTarget.code);
+      setSessionPin(mirrorTarget.pin);
     }
     setStatus('connected');
-    setStatusMsg(`Paired (${parsed.mode === 'online' ? 'Relay' : 'LAN'}). Starting…`);
-    void triggerAllowAndMirror(parsed);
+    setStatusMsg(`Paired (${mirrorTarget.mode === 'online' ? 'Online' : 'Wi-Fi'}). Starting…`);
+    void triggerAllowAndMirror(mirrorTarget);
   };
+
+  const startLanPhoneHost = async () => {
+    if (!isNativeMirrorAvailable()) {
+      Alert.alert('Native build required', 'Install the Biomechasoft Control EAS APK.');
+      return;
+    }
+    await ensurePermissions(audioMode !== 'phone');
+    const idInfo = ScreenMirror.getHostIdentity();
+    setHostIdentity(idInfo);
+    const cfg = PRESETS[preset];
+    setStatus('requesting');
+    setStatusMsg('Tap "Start now" / "Allow" to start Wi-Fi Host…');
+    try {
+      await ScreenMirror.startMirroring({
+        hostMode: 'lan-server',
+        port: idInfo.lanPort || 4790,
+        token: idInfo.hostToken,
+        deviceName: idInfo.deviceName || `Android ${Platform.Version}`,
+        fps: cfg.fps,
+        quality: cfg.quality,
+        maxWidth: cfg.maxWidth,
+        audioMode,
+      });
+    } catch (err: any) {
+      setStatus('error');
+      setStatusMsg(err?.message || 'Could not start Wi-Fi host.');
+    }
+  };
+
+  const handleRevokeController = async (peerId: string) => {
+    await ScreenMirror.revokeTrustedController(peerId);
+    try { setTrustedControllers(ScreenMirror.getTrustedControllers()); } catch {}
+  };
+
+  const handleRemoveController = async (peerId: string) => {
+    await ScreenMirror.removeTrustedController(peerId);
+    try { setTrustedControllers(ScreenMirror.getTrustedControllers()); } catch {}
+  };
+
+  const lanPhoneQrPayload = JSON.stringify({
+    v: 1,
+    mode: 'lan-phone',
+    host: hostIdentity.localIp,
+    port: hostIdentity.lanPort || 4790,
+    token: hostIdentity.hostToken,
+    deviceId: hostIdentity.deviceId,
+    name: hostIdentity.deviceName || `Android ${Platform.Version}`,
+  });
 
   const handleLocalManualConnect = () => {
     if (!manualHost.trim() || !manualToken.trim()) {
@@ -472,7 +543,7 @@ export default function App() {
           </View>
           <View>
             <Text style={styles.title}>BIOMECHASOFT</Text>
-            <Text style={styles.subtitle}>CONTROL v1.2.0</Text>
+            <Text style={styles.subtitle}>CONTROL v1.3.0</Text>
           </View>
         </View>
         <View style={styles.statusPill}>
@@ -482,28 +553,21 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.container}>
-        {/* Vector Icon Mode Tabs */}
+        {/* Simple 2-Role Switch: HOST (Share) / CONTROLLER (Connect) */}
         <View style={styles.modeTabs}>
           <Pressable
-            style={[styles.modeTab, appMode === 'local' && styles.modeTabActive]}
-            onPress={() => setAppMode('local')}
+            style={[styles.modeTab, role === 'host' && styles.modeTabActive]}
+            onPress={() => setRole('host')}
           >
-            <Ionicons name="wifi-outline" size={15} color={appMode === 'local' ? '#191408' : '#929cae'} />
-            <Text style={[styles.modeTabText, appMode === 'local' && styles.modeTabTextActive]}>LAN</Text>
+            <Ionicons name="radio-outline" size={15} color={role === 'host' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, role === 'host' && styles.modeTabTextActive]}>HOST (SHARE)</Text>
           </Pressable>
           <Pressable
-            style={[styles.modeTab, appMode === 'online' && styles.modeTabActive]}
-            onPress={() => setAppMode('online')}
+            style={[styles.modeTab, role === 'controller' && styles.modeTabActive]}
+            onPress={() => setRole('controller')}
           >
-            <Ionicons name="globe-outline" size={15} color={appMode === 'online' ? '#191408' : '#929cae'} />
-            <Text style={[styles.modeTabText, appMode === 'online' && styles.modeTabTextActive]}>RELAY</Text>
-          </Pressable>
-          <Pressable
-            style={[styles.modeTab, appMode === 'pc' && styles.modeTabActive]}
-            onPress={() => setAppMode('pc')}
-          >
-            <Ionicons name="desktop-outline" size={15} color={appMode === 'pc' ? '#191408' : '#929cae'} />
-            <Text style={[styles.modeTabText, appMode === 'pc' && styles.modeTabTextActive]}>PC</Text>
+            <Ionicons name="game-controller-outline" size={15} color={role === 'controller' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, role === 'controller' && styles.modeTabTextActive]}>CONTROLLER</Text>
           </Pressable>
         </View>
 
@@ -512,20 +576,22 @@ export default function App() {
             <View style={{ flex: 1 }}>
               <Text style={styles.controlBannerTitle}>REMOTE CTRL ACTIVE</Text>
               <Text style={styles.controlBannerSub}>
-                {controlHelperName || 'Helper'} can touch &amp; type
+                {controlHelperName || 'Controller'} can touch &amp; type
               </Text>
             </View>
             <Pressable
               style={styles.revokeBtn}
-              onPress={() => void ScreenMirror.setRemoteControlAllowed(false, 'Revoked on phone')}
+              onPress={() => void ScreenMirror.setRemoteControlAllowed(false, 'Stopped on phone')}
             >
               <Text style={styles.revokeBtnText}>STOP</Text>
             </Pressable>
           </View>
         )}
 
-        {appMode === 'pc' ? (
+        {role === 'controller' ? (
           <LaptopViewer
+            controllerId={hostIdentity.deviceId}
+            controllerName={hostIdentity.deviceName || `Android ${Platform.Version}`}
             relayUrl={relayUrl}
             onChangeRelayUrl={handleRelayUrlChange}
             savedPcSessions={savedPcs}
@@ -537,6 +603,89 @@ export default function App() {
           />
         ) : (
           <>
+            {/* Host Network Mode Switch: Shared Wi-Fi / Online */}
+            <View style={styles.subTabs}>
+              <Pressable
+                style={[styles.subTab, hostNetMode === 'wifi' && styles.subTabActive]}
+                onPress={() => setHostNetMode('wifi')}
+              >
+                <Ionicons name="wifi-outline" size={14} color={hostNetMode === 'wifi' ? '#f6cf73' : '#929cae'} />
+                <Text style={[styles.subTabText, hostNetMode === 'wifi' && styles.subTabTextActive]}>WI-FI (LAN)</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.subTab, hostNetMode === 'online' && styles.subTabActive]}
+                onPress={() => setHostNetMode('online')}
+              >
+                <Ionicons name="globe-outline" size={14} color={hostNetMode === 'online' ? '#f6cf73' : '#929cae'} />
+                <Text style={[styles.subTabText, hostNetMode === 'online' && styles.subTabTextActive]}>ONLINE (QR)</Text>
+              </Pressable>
+            </View>
+
+            {/* Host Wi-Fi QR Card (Phone -> Phone & Laptop direct Wi-Fi!) */}
+            {hostNetMode === 'wifi' && status !== 'mirroring' && status !== 'paused' && (
+              <View style={styles.card}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.rowCenter}>
+                    <Ionicons name="qr-code-outline" size={13} color="#e6a832" />
+                    <Text style={styles.cardLabel}>WIFI HOST QR (PHONE / PC)</Text>
+                  </View>
+                  <Pressable
+                    style={styles.delBtn}
+                    onPress={() => {
+                      ScreenMirror.regenerateHostToken();
+                      try { setHostIdentity(ScreenMirror.getHostIdentity()); } catch {}
+                    }}
+                  >
+                    <Ionicons name="refresh-outline" size={14} color="#929cae" />
+                  </Pressable>
+                </View>
+                <QrBox value={lanPhoneQrPayload} size={172} />
+                <Text style={styles.tinyHint}>
+                  Scan from another phone&apos;s <Text style={{ color: '#e6a832', fontWeight: '700' }}>CONTROLLER → WI-FI</Text> tab, then tap Start Sharing below.
+                </Text>
+                <Pressable style={styles.primaryBtn} onPress={() => void startLanPhoneHost()}>
+                  <Ionicons name="radio-outline" size={15} color="#191408" />
+                  <Text style={styles.btnTextDark}>START WI-FI HOST</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {/* Trusted Devices (Permission saved until Host revokes!) */}
+            {trustedControllers.length > 0 && (
+              <View style={styles.card}>
+                <View style={styles.cardHeaderRow}>
+                  <View style={styles.rowCenter}>
+                    <Ionicons name="shield-checkmark-outline" size={13} color="#38c98a" />
+                    <Text style={styles.cardLabel}>TRUSTED CONTROLLERS</Text>
+                  </View>
+                  <Text style={styles.countText}>{trustedControllers.length}</Text>
+                </View>
+                <View style={{ gap: 6 }}>
+                  {trustedControllers.map((c) => (
+                    <View key={c.peerId} style={styles.savedRow}>
+                      <View style={[styles.led, { backgroundColor: c.controlGranted ? '#38c98a' : '#5c6577' }]} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.savedName} numberOfLines={1}>{c.peerName || 'Device'}</Text>
+                        <Text style={styles.savedMeta}>
+                          {c.controlGranted ? 'Control allowed (permanent)' : 'Revoked'}
+                        </Text>
+                      </View>
+                      {c.controlGranted && (
+                        <Pressable
+                          style={[styles.revokeBtn, { paddingHorizontal: 8, paddingVertical: 5 }]}
+                          onPress={() => void handleRevokeController(c.peerId)}
+                        >
+                          <Text style={[styles.revokeBtnText, { fontSize: 10 }]}>REVOKE</Text>
+                        </Pressable>
+                      )}
+                      <Pressable style={styles.delBtn} onPress={() => void handleRemoveController(c.peerId)}>
+                        <Ionicons name="trash-outline" size={14} color="#929cae" />
+                      </Pressable>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
             {/* Compact Status + Accessibility Chip */}
             <View style={styles.card}>
               <View style={styles.cardHeaderRow}>
@@ -678,7 +827,7 @@ export default function App() {
                   <Text style={styles.btnTextLight}>STOP</Text>
                 </Pressable>
               </View>
-            ) : appMode === 'online' ? (
+            ) : hostNetMode === 'online' ? (
               <View style={styles.card}>
                 <Text style={styles.cardLabel}>RELAY CONNECT</Text>
                 <TextInput
@@ -791,7 +940,12 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#121418' },
+  root: {
+    flex: 1,
+    backgroundColor: '#121418',
+    paddingTop: Platform.OS === 'android' ? (RNStatusBar.currentHeight || 28) + 6 : 0,
+    paddingBottom: Platform.OS === 'android' ? 16 : 0,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -819,7 +973,18 @@ const styles = StyleSheet.create({
   },
   led: { width: 7, height: 7, borderRadius: 4 },
   statusText: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
-  container: { padding: 11, gap: 9 },
+  container: { padding: 11, paddingBottom: 42, gap: 9 },
+  subTabs: {
+    flexDirection: 'row', backgroundColor: '#14171d', borderRadius: 6,
+    padding: 3, borderWidth: 1, borderColor: '#323947', gap: 4,
+  },
+  subTab: {
+    flex: 1, flexDirection: 'row', gap: 6, paddingVertical: 7,
+    borderRadius: 4, alignItems: 'center', justifyContent: 'center',
+  },
+  subTabActive: { backgroundColor: '#2e2615', borderWidth: 1, borderColor: '#e6a832' },
+  subTabText: { color: '#929cae', fontSize: 11, fontWeight: '700', fontFamily: 'monospace' },
+  subTabTextActive: { color: '#f6cf73' },
   rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   modeTabs: {
     flexDirection: 'row', backgroundColor: '#14171d', borderRadius: 6,

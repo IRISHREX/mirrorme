@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Biomechasoft v1.2.0</title>
+    <title>Biomechasoft v1.3.0</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -15,7 +15,7 @@
             <span id="toggleSidebarText">☰</span>
           </button>
           <img src="logo.png" alt="Biomechasoft" class="brand-logo" />
-          <h1>BIOMECHASOFT <span class="ver-tag">v1.2.0</span></h1>
+          <h1>BIOMECHASOFT <span class="ver-tag">v1.3.0</span></h1>
           <span id="statusPill" class="status-pill status-idle">
             <span class="dot"></span>
             <span id="statusText">0/4</span>
@@ -71,17 +71,21 @@
             </div>
           </div>
 
+          <div class="role-switch" role="group" aria-label="Role">
+            <button id="roleControllerBtn" class="role-btn active" data-role="controller" title="View and control another device">CONTROLLER</button>
+            <button id="roleHostBtn" class="role-btn" data-role="host" title="Share this PC screen">HOST</button>
+          </div>
           <div class="mode-tabs" role="tablist">
-            <button class="mode-tab active" data-tab="peers" role="tab" title="Saved Peers &amp; Ping">
+            <button class="mode-tab active" data-tab="peers" role="tab" title="Online Saved Peers &amp; Ping">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             </button>
-            <button class="mode-tab" data-tab="local" role="tab" title="Local Wi-Fi">
+            <button class="mode-tab" data-tab="local" role="tab" title="Shared Wi-Fi (LAN) QR">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
             </button>
-            <button class="mode-tab" data-tab="online" role="tab" title="Online Relay">
+            <button class="mode-tab" data-tab="online" role="tab" title="Online Relay QR / Link">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
             </button>
-            <button class="mode-tab" data-tab="share" role="tab" title="Share This PC">
+            <button class="mode-tab" data-tab="share" role="tab" title="Host (Share This PC)">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
             </button>
           </div>
@@ -239,7 +243,16 @@
                 <button id="startShareBtn" class="btn btn-primary btn-xs">▶ Share</button>
                 <button id="stopShareBtn" class="btn btn-danger btn-xs" disabled>■</button>
               </div>
-              <p class="hint" id="shareStatusNote">View-only until control allowed.</p>
+              <p class="hint" id="shareStatusNote">Ask once — permission stays saved until you revoke.</p>
+            </section>
+            <section class="card" style="margin-top:8px;">
+              <div class="card-header">
+                <h2>TRUSTED DEVICES</h2>
+                <span id="trustedCountBadge" class="mini-badge">0</span>
+              </div>
+              <div id="trustedControllersList" class="peer-list">
+                <p class="hint" style="margin:0;">No trusted controllers yet.</p>
+              </div>
             </section>
           </div>
         </aside>

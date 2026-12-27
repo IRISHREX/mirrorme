@@ -98,6 +98,10 @@ const els = {
   stopAllOnlineBtn: document.getElementById('stopAllOnlineBtn'),
 
   // Share GUI-to-GUI
+  roleControllerBtn: document.getElementById('roleControllerBtn'),
+  roleHostBtn: document.getElementById('roleHostBtn'),
+  trustedCountBadge: document.getElementById('trustedCountBadge'),
+  trustedControllersList: document.getElementById('trustedControllersList'),
   refreshSourcesBtn: document.getElementById('refreshSourcesBtn'),
   sourceSelect: document.getElementById('sourceSelect'),
   shareModeSelect: document.getElementById('shareModeSelect'),
@@ -178,6 +182,9 @@ let pendingCtrlRequest = null;
 let ctrlCountdownTimer = null;
 let senderControlGranted = false;
 let senderRemoteName = '';
+let senderRemotePeerId = '';
+let trustedControllers = [];
+let trustedHosts = [];
 
 // Share GUI-to-GUI state
 let shareWs = null;
@@ -1328,8 +1335,70 @@ async function respondToPing(accepted) {
   }
 }
 
-function showIncomingControlModal(fromName) {
-  pendingCtrlRequest = { fromName: fromName || 'Your helper' };
+function renderTrustedControllers() {
+  if (!els.trustedControllersList) return;
+  if (els.trustedCountBadge) els.trustedCountBadge.textContent = String(trustedControllers.length);
+  els.trustedControllersList.innerHTML = '';
+  if (!trustedControllers.length) {
+    els.trustedControllersList.innerHTML = '<p class="hint" style="margin:0;">No trusted controllers yet.</p>';
+    return;
+  }
+  for (const ctrl of trustedControllers) {
+    const row = document.createElement('div');
+    row.className = 'peer-item';
+    const granted = Boolean(ctrl.controlGranted);
+    row.innerHTML = `
+      <span class="led ${granted ? 'led-online' : ''}"></span>
+      <div class="peer-meta">
+        <div class="peer-name">${ctrl.peerName || 'Device'}</div>
+        <div class="peer-id">${granted ? 'Trusted · Control ON' : 'Revoked'}</div>
+      </div>
+      ${granted ? '<button class="btn btn-danger btn-xs ctrl-revoke-btn" title="Revoke control permission">Revoke</button>' : ''}
+      <button class="btn btn-ghost btn-xs ctrl-del-btn" title="Remove">×</button>
+    `;
+    const revokeBtn = row.querySelector('.ctrl-revoke-btn');
+    if (revokeBtn) {
+      revokeBtn.addEventListener('click', async () => {
+        if (window.biomechasoftDesktop?.revokeTrustedController) {
+          trustedControllers = await window.biomechasoftDesktop.revokeTrustedController(ctrl.peerId);
+        } else {
+          ctrl.controlGranted = false;
+        }
+        if (senderControlGranted && (!senderRemotePeerId || senderRemotePeerId === ctrl.peerId)) {
+          revokeLocalControl(`Revoked control for ${ctrl.peerName}`);
+        }
+        renderTrustedControllers();
+        showToast(`Revoked ${ctrl.peerName}`);
+      });
+    }
+    row.querySelector('.ctrl-del-btn').addEventListener('click', async () => {
+      if (window.biomechasoftDesktop?.removeTrustedController) {
+        trustedControllers = await window.biomechasoftDesktop.removeTrustedController(ctrl.peerId);
+      } else {
+        trustedControllers = trustedControllers.filter((c) => c.peerId !== ctrl.peerId);
+      }
+      if (senderControlGranted && (!senderRemotePeerId || senderRemotePeerId === ctrl.peerId)) {
+        revokeLocalControl(`Removed ${ctrl.peerName}`);
+      }
+      renderTrustedControllers();
+    });
+    els.trustedControllersList.appendChild(row);
+  }
+}
+
+async function loadTrustStore() {
+  try {
+    if (window.biomechasoftDesktop?.getTrust) {
+      const t = await window.biomechasoftDesktop.getTrust();
+      trustedControllers = Array.isArray(t?.trustedControllers) ? t.trustedControllers : [];
+      trustedHosts = Array.isArray(t?.trustedHosts) ? t.trustedHosts : [];
+    }
+  } catch {}
+  renderTrustedControllers();
+}
+
+function showIncomingControlModal(fromName, peerId, trustToken) {
+  pendingCtrlRequest = { fromName: fromName || 'Your helper', peerId: peerId || '', trustToken: trustToken || '' };
   els.ctrlFromName.textContent = pendingCtrlRequest.fromName;
   els.controlModal.classList.remove('hidden');
   window.biomechasoftDesktop?.focusWindow?.();
@@ -1347,6 +1416,7 @@ function showIncomingControlModal(fromName) {
 async function respondToControlRequest(accepted) {
   clearInterval(ctrlCountdownTimer);
   els.controlModal.classList.add('hidden');
+  const req = pendingCtrlRequest;
   pendingCtrlRequest = null;
 
   if (accepted) {
@@ -1357,10 +1427,31 @@ async function respondToControlRequest(accepted) {
       return;
     }
     senderControlGranted = true;
-    senderRemoteName = sharePeerName || 'Teammate';
+    senderRemoteName = req?.fromName || sharePeerName || 'Teammate';
+    senderRemotePeerId = req?.peerId || senderRemoteName;
+    let issuedToken = req?.trustToken || '';
+    if (!issuedToken) {
+      issuedToken = Array.from(crypto.getRandomValues(new Uint8Array(16)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+    if (window.biomechasoftDesktop?.grantTrustedController) {
+      trustedControllers = await window.biomechasoftDesktop.grantTrustedController({
+        peerId: senderRemotePeerId,
+        peerName: senderRemoteName,
+        trustToken: issuedToken,
+      });
+      renderTrustedControllers();
+    }
     updateSharingBanner();
-    shareWs?.send(JSON.stringify({ type: 'control-response', accepted: true }));
-    showToast('Remote control ALLOWED — press Ctrl+Alt+Shift+Q to stop');
+    shareWs?.send(JSON.stringify({
+      type: 'control-response',
+      accepted: true,
+      trustToken: issuedToken,
+      hostId: myIdentity.deviceId,
+      hostName: myIdentity.name,
+    }));
+    showToast('Control ALLOWED & saved — revoke anytime in Trusted Devices');
   } else {
     senderControlGranted = false;
     updateSharingBanner();
@@ -1478,7 +1569,34 @@ async function openOutgoingShare(sourceId, wsUrl) {
       if (msg.type === 'control' && msg.action === 'stop') {
         stopGuiScreenShare();
       } else if (msg.type === 'control-request') {
-        showIncomingControlModal(msg.fromName);
+        const pid = String(msg.peerId || '').trim();
+        const tok = String(msg.trustToken || '').trim();
+        const matched = pid && tok && trustedControllers.find(
+          (c) => c.peerId === pid && c.trustToken === tok && c.controlGranted
+        );
+        if (matched) {
+          window.biomechasoftDesktop?.setControlActive?.(true).then((res) => {
+            if (res && !res.ok) {
+              shareWs?.send(JSON.stringify({ type: 'control-response', accepted: false }));
+              return;
+            }
+            senderControlGranted = true;
+            senderRemoteName = msg.fromName || matched.peerName || 'Trusted Device';
+            senderRemotePeerId = matched.peerId;
+            updateSharingBanner();
+            shareWs?.send(JSON.stringify({
+              type: 'control-response',
+              accepted: true,
+              autoGranted: true,
+              trustToken: matched.trustToken,
+              hostId: myIdentity.deviceId,
+              hostName: myIdentity.name,
+            }));
+            showToast(`Trusted device connected: ${senderRemoteName} (control active)`);
+          });
+        } else {
+          showIncomingControlModal(msg.fromName, pid, tok);
+        }
       } else if (msg.type === 'control-release') {
         revokeLocalControl('Remote peer released control');
       } else if (msg.type === 'input' && senderControlGranted && msg.evt) {
@@ -1595,7 +1713,17 @@ function handleIncomingJson(slot, msg) {
     slot.remoteControlPending = false;
     slot.remoteControlGranted = Boolean(msg.accepted);
     if (slot.remoteControlGranted) {
-      showToast(`Remote control GRANTED for DEV ${slot.id}`);
+      if (msg.trustToken && window.biomechasoftDesktop?.saveTrustedHost) {
+        const hostId = msg.hostId || slot.deviceName || `slot-${slot.id}`;
+        window.biomechasoftDesktop.saveTrustedHost({
+          peerId: hostId,
+          peerName: msg.hostName || slot.deviceName || `Device ${slot.id}`,
+          trustToken: msg.trustToken,
+          mode: slot.receiveMode,
+          controlGranted: true,
+        }).then((next) => { trustedHosts = next; }).catch(() => {});
+      }
+      showToast(msg.autoGranted ? `Trusted control active on DEV ${slot.id}` : `Remote control GRANTED for DEV ${slot.id}`);
       slot.canvas.focus();
     } else {
       showToast(`Remote control denied for DEV ${slot.id}`);
@@ -1887,9 +2015,17 @@ els.requestCtrlBtn.addEventListener('click', () => {
   const sock = getActiveControlSocket(slot);
   if (!sock || sock.readyState !== WebSocket.OPEN) return;
   slot.remoteControlPending = true;
-  sock.send(JSON.stringify({ type: 'control-request', fromName: myIdentity.name }));
+  const savedHost = trustedHosts.find(
+    (h) => h.peerName && slot.deviceName && h.peerName === slot.deviceName && h.controlGranted
+  );
+  sock.send(JSON.stringify({
+    type: 'control-request',
+    fromName: myIdentity.name,
+    peerId: myIdentity.deviceId,
+    trustToken: savedHost?.trustToken || '',
+  }));
   syncDockAndSettings();
-  showToast('Asking remote device for control…');
+  showToast(savedHost ? 'Reconnecting with saved permission…' : 'Asking remote device for control…');
 });
 
 const sendAndroidGlobal = (globalAction) => {
@@ -1912,19 +2048,32 @@ els.slotPills.forEach((pill) => pill.addEventListener('click', () => selectSlot(
 els.setupFourBtn.addEventListener('click', () => { setLayoutMode('4'); showToast('Showing all 4 device slots'); });
 els.layoutBtns.forEach((btn) => btn.addEventListener('click', () => setLayoutMode(btn.dataset.layout)));
 
+const setDrawerRole = (role) => {
+  els.roleControllerBtn?.classList.toggle('active', role === 'controller');
+  els.roleHostBtn?.classList.toggle('active', role === 'host');
+  const targetTab = role === 'host' ? 'share' : 'peers';
+  const btn = document.querySelector(`.mode-tab[data-tab="${targetTab}"]`);
+  if (btn) btn.click();
+};
+els.roleControllerBtn?.addEventListener('click', () => setDrawerRole('controller'));
+els.roleHostBtn?.addEventListener('click', () => setDrawerRole('host'));
+
 document.querySelectorAll('.mode-tab').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.mode-tab').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     const tab = btn.dataset.tab;
+    els.roleControllerBtn?.classList.toggle('active', tab !== 'share');
+    els.roleHostBtn?.classList.toggle('active', tab === 'share');
     els.tabPeers.classList.toggle('hidden', tab !== 'peers');
     els.tabLocal.classList.toggle('hidden', tab !== 'local');
     els.tabOnline.classList.toggle('hidden', tab !== 'online');
     els.tabShare.classList.toggle('hidden', tab !== 'share');
     if (tab === 'share') {
-    void refreshDesktopSources();
-    syncShareModeFields();
-  }
+      void refreshDesktopSources();
+      syncShareModeFields();
+      renderTrustedControllers();
+    }
   });
 });
 
@@ -2144,5 +2293,6 @@ setInterval(() => {
   await loadSessions();
   for (const slot of slots) connectLocalWebSocket(slot);
   await initIdentityAndPeers();
+  await loadTrustStore();
   syncAllUI();
 })();

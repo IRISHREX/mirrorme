@@ -92,10 +92,10 @@ function openBrowser(url) {
   exec(cmd, () => {});
 }
 
-function createDeviceSlot(id) {
+function createDeviceSlot(id, initialToken) {
   return {
     id,
-    token: generateToken(),
+    token: initialToken || generateToken(),
     phoneSocket: null,
     phoneInfo: null,
     phoneState: 'idle',
@@ -120,7 +120,8 @@ function createMirrorServer(options = {}) {
   let lanShareToken = options.lanShareToken || generateToken();
   let lanShareSender = null;
   const lanShareViewers = new Set();
-  const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => createDeviceSlot(idx + 1));
+  const initialSlotTokens = Array.isArray(options.slotTokens) ? options.slotTokens : [];
+  const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => createDeviceSlot(idx + 1, initialSlotTokens[idx]));
 
   function getSlot(slotId) {
     const num = Number(slotId);
@@ -188,6 +189,9 @@ function createMirrorServer(options = {}) {
       } catch {}
     }
     slot.token = generateToken();
+    if (typeof options.onSlotTokenChange === 'function') {
+      try { options.onSlotTokenChange(slot.id, slot.token); } catch {}
+    }
     slot.phoneSocket = null;
     slot.phoneInfo = null;
     slot.phoneState = 'idle';
@@ -329,6 +333,7 @@ function createMirrorServer(options = {}) {
         port: activePort,
         token: lanShareToken,
         name: os.hostname(),
+        hostType: 'laptop',
       };
       const qrDataUrl = await QRCode.toDataURL(JSON.stringify(payload), {
         width: 280,

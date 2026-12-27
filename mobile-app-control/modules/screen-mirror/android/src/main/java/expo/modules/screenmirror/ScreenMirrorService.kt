@@ -37,11 +37,15 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import org.java_websocket.handshake.ClientHandshake
+import org.java_websocket.server.WebSocketServer
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.net.InetSocketAddress
 import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
@@ -58,7 +62,9 @@ class ScreenMirrorService : Service() {
     const val EXTRA_PORT = "port"
     const val EXTRA_TOKEN = "token"
     const val EXTRA_WS_URL = "ws_url"
+    const val EXTRA_HOST_MODE = "host_mode"
     const val EXTRA_DEVICE = "device"
+    const val LAN_SERVER_PORT = 4790
     const val EXTRA_FPS = "fps"
     const val EXTRA_QUALITY = "quality"
     const val EXTRA_MAX_WIDTH = "max_width"
@@ -90,6 +96,13 @@ class ScreenMirrorService : Service() {
 
   private var okHttpClient: OkHttpClient? = null
   private var webSocket: WebSocket? = null
+  private var lanServer: WebSocketServer? = null
+  private val lanViewers = CopyOnWriteArraySet<org.java_websocket.WebSocket>()
+  private var hostMode: String = "client"
+  private var pendingCtrlPeerId: String = ""
+  private var pendingCtrlPeerName: String = ""
+  private var pendingCtrlTrustToken: String = ""
+  private var activeCtrlPeerId: String = ""
 
   @Volatile
   private var paused: Boolean = false
@@ -153,13 +166,14 @@ class ScreenMirrorService : Service() {
       val port = intent.getIntExtra(EXTRA_PORT, 4789)
       val token = intent.getStringExtra(EXTRA_TOKEN) ?: ""
       val wsUrl = intent.getStringExtra(EXTRA_WS_URL) ?: ""
+      hostMode = intent.getStringExtra(EXTRA_HOST_MODE) ?: "client"
       deviceName = intent.getStringExtra(EXTRA_DEVICE) ?: Build.MODEL
       targetFps = intent.getIntExtra(EXTRA_FPS, 15).coerceIn(3, 30)
       jpegQuality = intent.getIntExtra(EXTRA_QUALITY, 65).coerceIn(20, 95)
       maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 720).coerceIn(320, 1280)
       audioMode = intent.getStringExtra(EXTRA_AUDIO_MODE) ?: "both"
 
-      val targetLabel = if (wsUrl.isNotEmpty()) "online relay" else host
+      val targetLabel = if (hostMode == "lan-server") "Wi-Fi host" else if (wsUrl.isNotEmpty()) "online relay" else host
       val notification = buildNotification("Connecting to $targetLabel...")
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
@@ -167,7 +181,11 @@ class ScreenMirrorService : Service() {
         startForeground(NOTIF_ID, notification)
       }
 
-      startWebSocket(host, port, token, wsUrl)
+      if (hostMode == "lan-server") {
+        startLanHostServer(token.ifBlank { TrustStore.getHostToken(this) }, if (port > 0) port else LAN_SERVER_PORT)
+      } else {
+        startWebSocket(host, port, token, wsUrl)
+      }
       startMediaProjection(resultCode, resultData)
     }
 
@@ -207,76 +225,7 @@ class ScreenMirrorService : Service() {
       }
 
       override fun onMessage(webSocket: WebSocket, text: String) {
-        try {
-          val json = JSONObject(text)
-          when (json.optString("type")) {
-            "control" -> {
-              when (json.optString("action")) {
-                "stop" -> {
-                  stopEverything()
-                  stopSelf()
-                }
-                "pause" -> setPaused(true)
-                "resume" -> setPaused(false)
-                "audioMode" -> {
-                  val mode = json.optString("mode", audioMode)
-                  setAudioMode(mode)
-                }
-                "config" -> {
-                  val fps = json.optInt("fps", targetFps)
-                  val quality = json.optInt("quality", jpegQuality)
-                  val width = json.optInt("maxWidth", maxWidth)
-                  updateConfig(fps, quality, width)
-                }
-              }
-            }
-            "control-request" -> {
-              val fromName = json.optString("fromName", "Helper")
-              if (!BiomechasoftAccessibilityService.isServiceEnabled(this@ScreenMirrorService)) {
-                sendJson(
-                  JSONObject().apply {
-                    put("type", "control-response")
-                    put("accepted", false)
-                    put("reason", "Accessibility service is not enabled on this phone.")
-                  }
-                )
-                emitStatus("mirroring", "$fromName requested control, but Accessibility is disabled.")
-              } else {
-                ScreenMirrorModule.emitControlRequest(fromName)
-              }
-            }
-            "control-release" -> {
-              setRemoteControlAllowed(false, "Helper released control")
-            }
-            "input" -> {
-              if (controlAllowed) {
-                val evt = json.optJSONObject("evt") ?: return
-                BiomechasoftAccessibilityService.instance?.handleDesktopInput(
-                  type = evt.optString("t", ""),
-                  button = evt.optString("b", "left"),
-                  nx = evt.optDouble("x", 0.5),
-                  ny = evt.optDouble("y", 0.5),
-                  wheelDelta = evt.optInt("d", 0),
-                  key = evt.optString("k", ""),
-                  keyDown = evt.optBoolean("down", false)
-                )
-              }
-            }
-            "android-action" -> {
-              if (controlAllowed) {
-                val global = json.optString("global", "")
-                if (global.isNotEmpty()) {
-                  BiomechasoftAccessibilityService.instance?.performGlobal(global)
-                }
-                val textVal = json.optString("text", "")
-                if (textVal.isNotEmpty()) {
-                  BiomechasoftAccessibilityService.instance?.setFocusedText(textVal)
-                }
-              }
-            }
-          }
-        } catch (_: Exception) {
-        }
+        handleIncomingJsonMessage(text)
       }
 
       override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -287,12 +236,163 @@ class ScreenMirrorService : Service() {
 
       override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
         if (isRunning) {
-          emitStatus("stopped", if (reason.isNotEmpty()) reason else "Disconnected.")
+          emitStatus("stopped", if (reason.isNotEmpty()) reason else "Disconnected (code $code).")
           stopEverything()
           stopSelf()
         }
       }
     })
+  }
+
+  private fun startLanHostServer(expectedToken: String, port: Int) {
+    try {
+      lanServer?.stop(500)
+    } catch (_: Exception) {}
+    lanViewers.clear()
+
+    val server = object : WebSocketServer(InetSocketAddress("0.0.0.0", port)) {
+      override fun onOpen(conn: org.java_websocket.WebSocket, handshake: ClientHandshake) {
+        val descriptor = handshake.resourceDescriptor ?: ""
+        val tok = descriptor.substringAfter("token=", "").substringBefore("&")
+        if (expectedToken.isNotEmpty() && tok != expectedToken) {
+          conn.close(4001, "Invalid host token")
+          return
+        }
+        lanViewers.add(conn)
+        conn.send(JSONObject().apply {
+          put("type", "relay-ready")
+          put("mode", "lan-phone")
+          put("hostType", "phone")
+        }.toString())
+        conn.send(JSONObject().apply {
+          put("type", "phone-connected")
+          put("device", deviceName)
+          put("hostType", "phone")
+          put("hostId", TrustStore.getDeviceId(this@ScreenMirrorService))
+          put("width", captureWidth)
+          put("height", captureHeight)
+        }.toString())
+        emitStatus("mirroring", "Controller connected over Wi-Fi (${lanViewers.size})")
+      }
+
+      override fun onClose(conn: org.java_websocket.WebSocket, code: Int, reason: String?, remote: Boolean) {
+        lanViewers.remove(conn)
+        if (lanViewers.isEmpty() && controlAllowed) {
+          setRemoteControlAllowed(false, "Controller disconnected")
+        }
+      }
+
+      override fun onMessage(conn: org.java_websocket.WebSocket, message: String) {
+        handleIncomingJsonMessage(message)
+      }
+
+      override fun onError(conn: org.java_websocket.WebSocket?, ex: Exception?) {
+        if (conn == null) {
+          emitStatus("error", "Wi-Fi host server error: ${ex?.message ?: "port busy"}")
+        }
+      }
+
+      override fun onStart() {
+        val ip = TrustStore.getLocalIpAddress()
+        emitStatus("mirroring", "Wi-Fi Host ready at $ip:$port — scan QR from Controller")
+        updateNotification("Wi-Fi Host live at $ip:$port")
+      }
+    }
+    server.isReuseAddr = true
+    lanServer = server
+    server.start()
+  }
+
+  private fun handleIncomingJsonMessage(text: String) {
+    try {
+      val json = JSONObject(text)
+      when (json.optString("type")) {
+        "control" -> {
+          when (json.optString("action")) {
+            "stop" -> {
+              stopEverything()
+              stopSelf()
+            }
+            "pause" -> setPaused(true)
+            "resume" -> setPaused(false)
+            "audioMode" -> setAudioMode(json.optString("mode", audioMode))
+            "config" -> updateConfig(
+              json.optInt("fps", targetFps),
+              json.optInt("quality", jpegQuality),
+              json.optInt("maxWidth", maxWidth)
+            )
+          }
+        }
+        "control-request" -> {
+          val fromName = json.optString("fromName", "Helper")
+          val peerId = json.optString("peerId", "")
+          val trustToken = json.optString("trustToken", "")
+          if (!BiomechasoftAccessibilityService.isServiceEnabled(this@ScreenMirrorService)) {
+            sendJson(JSONObject().apply {
+              put("type", "control-response")
+              put("accepted", false)
+              put("reason", "Accessibility service is not enabled on this phone.")
+            })
+            emitStatus("mirroring", "$fromName requested control, but Accessibility is disabled.")
+            return
+          }
+          val trusted = TrustStore.isTrustedAndGranted(this@ScreenMirrorService, peerId, trustToken)
+          if (trusted != null) {
+            activeCtrlPeerId = peerId
+            controlAllowed = true
+            sendJson(JSONObject().apply {
+              put("type", "control-response")
+              put("accepted", true)
+              put("autoGranted", true)
+              put("trustToken", trusted.optString("trustToken"))
+              put("hostId", TrustStore.getDeviceId(this@ScreenMirrorService))
+              put("hostName", deviceName)
+            })
+            updateNotification("Trusted control active ($fromName)")
+            ScreenMirrorModule.emitControlState(true, "Trusted device connected: $fromName")
+          } else {
+            pendingCtrlPeerId = peerId
+            pendingCtrlPeerName = fromName
+            pendingCtrlTrustToken = trustToken
+            ScreenMirrorModule.emitControlRequest(fromName, peerId, trustToken)
+          }
+        }
+        "control-release" -> {
+          // Temporary release only — keep trust saved until host explicitly revokes!
+          controlAllowed = false
+          activeCtrlPeerId = ""
+          updateNotification(if (paused) "Mirroring paused" else "Sharing screen live")
+          ScreenMirrorModule.emitControlState(false, "Controller released control")
+        }
+        "input" -> {
+          if (controlAllowed) {
+            val evt = json.optJSONObject("evt") ?: return
+            BiomechasoftAccessibilityService.instance?.handleDesktopInput(
+              type = evt.optString("t", ""),
+              button = evt.optString("b", "left"),
+              nx = evt.optDouble("x", 0.5),
+              ny = evt.optDouble("y", 0.5),
+              wheelDelta = evt.optInt("d", 0),
+              key = evt.optString("k", ""),
+              keyDown = evt.optBoolean("down", false)
+            )
+          }
+        }
+        "android-action" -> {
+          if (controlAllowed) {
+            val global = json.optString("global", "")
+            if (global.isNotEmpty()) {
+              BiomechasoftAccessibilityService.instance?.performGlobal(global)
+            }
+            val textVal = json.optString("text", "")
+            if (textVal.isNotEmpty()) {
+              BiomechasoftAccessibilityService.instance?.setFocusedText(textVal)
+            }
+          }
+        }
+      }
+    } catch (_: Exception) {
+    }
   }
 
   private fun computeCaptureSize() {
@@ -398,8 +498,9 @@ class ScreenMirrorService : Service() {
           }
 
           if (read <= 0 || paused || audioMode == "phone") continue
-          val ws = webSocket ?: continue
-          if (ws.queueSize() > 512 * 1024) continue
+          val ws = webSocket
+          if (ws == null && lanViewers.isEmpty()) continue
+          if (ws != null && ws.queueSize() > 512 * 1024 && lanViewers.isEmpty()) continue
 
           // Header: 'A' 'U' + uint32LE sampleRate + uint8 channels
           val packet = ByteArray(7 + read)
@@ -410,9 +511,15 @@ class ScreenMirrorService : Service() {
           packet[6] = AUDIO_CHANNELS.toByte()
           System.arraycopy(pcmChunk, 0, packet, 7, read)
 
-          try {
-            ws.send(packet.toByteString(0, packet.size))
-          } catch (_: Exception) {
+          if (ws != null && ws.queueSize() <= 512 * 1024) {
+            try { ws.send(packet.toByteString(0, packet.size)) } catch (_: Exception) {}
+          }
+          if (lanViewers.isNotEmpty()) {
+            for (v in lanViewers) {
+              if (v.isOpen) {
+                try { v.send(packet) } catch (_: Exception) {}
+              }
+            }
           }
         }
       }
@@ -453,7 +560,9 @@ class ScreenMirrorService : Service() {
 
       try {
         if (paused) return@setOnImageAvailableListener
-        val ws = webSocket ?: return@setOnImageAvailableListener
+        val ws = webSocket
+        val hasLanViewers = lanViewers.isNotEmpty()
+        if (ws == null && !hasLanViewers) return@setOnImageAvailableListener
 
         val now = System.currentTimeMillis()
         val minIntervalMs = (1000L / targetFps.coerceIn(3, 30))
@@ -461,7 +570,7 @@ class ScreenMirrorService : Service() {
           return@setOnImageAvailableListener
         }
 
-        if (ws.queueSize() > 1024 * 1024) {
+        if (ws != null && ws.queueSize() > 1024 * 1024 && !hasLanViewers) {
           return@setOnImageAvailableListener
         }
 
@@ -488,15 +597,26 @@ class ScreenMirrorService : Service() {
         finalBitmap.recycle()
 
         val bytes = baos.toByteArray()
-        ws.send(bytes.toByteString(0, bytes.size))
-        lastFrameSentMs = now
-
         val meta = JSONObject().apply {
           put("type", "frame-meta")
           put("width", image.width)
           put("height", image.height)
+        }.toString()
+        if (ws != null && ws.queueSize() <= 1024 * 1024) {
+          ws.send(bytes.toByteString(0, bytes.size))
+          ws.send(meta)
         }
-        ws.send(meta.toString())
+        if (hasLanViewers) {
+          for (v in lanViewers) {
+            if (v.isOpen) {
+              try {
+                v.send(bytes)
+                v.send(meta)
+              } catch (_: Exception) {}
+            }
+          }
+        }
+        lastFrameSentMs = now
       } catch (_: Exception) {
       } finally {
         image.close()
@@ -570,14 +690,24 @@ class ScreenMirrorService : Service() {
 
     controlAllowed = allowed
     if (allowed) {
+      val issuedToken = TrustStore.grantController(
+        this,
+        pendingCtrlPeerId,
+        pendingCtrlPeerName,
+        pendingCtrlTrustToken.takeIf { it.isNotBlank() }
+      )
+      activeCtrlPeerId = pendingCtrlPeerId.ifBlank { pendingCtrlPeerName }
       sendJson(
         JSONObject().apply {
           put("type", "control-response")
           put("accepted", true)
+          put("trustToken", issuedToken)
+          put("hostId", TrustStore.getDeviceId(this@ScreenMirrorService))
+          put("hostName", deviceName)
         }
       )
-      updateNotification("Remote control ACTIVE — tap Stop Control to revoke")
-      ScreenMirrorModule.emitControlState(true, "Remote control allowed.")
+      updateNotification("Remote control ACTIVE — saved as trusted")
+      ScreenMirrorModule.emitControlState(true, "Remote control allowed & saved.")
     } else {
       if (wasAllowed) {
         sendJson(
@@ -602,10 +732,23 @@ class ScreenMirrorService : Service() {
     }
   }
 
+  fun revokeIfActivePeer(peerId: String, reason: String) {
+    if (controlAllowed && (activeCtrlPeerId.isEmpty() || activeCtrlPeerId == peerId)) {
+      activeCtrlPeerId = ""
+      setRemoteControlAllowed(false, reason)
+    }
+  }
+
   private fun sendJson(json: JSONObject) {
+    val payload = json.toString()
     try {
-      webSocket?.send(json.toString())
+      webSocket?.send(payload)
     } catch (_: Exception) {
+    }
+    for (v in lanViewers) {
+      if (v.isOpen) {
+        try { v.send(payload) } catch (_: Exception) {}
+      }
     }
   }
 
@@ -662,6 +805,13 @@ class ScreenMirrorService : Service() {
     } catch (_: Exception) {
     }
     webSocket = null
+
+    try {
+      lanServer?.stop(500)
+    } catch (_: Exception) {
+    }
+    lanServer = null
+    lanViewers.clear()
 
     okHttpClient?.dispatcher?.executorService?.shutdown()
     okHttpClient = null
