@@ -57,3 +57,11 @@
 ### 2026-12-27 07:01–07:04 IST — Phone Control Laptop Mode & Compact Retro UI
 - Added `mobile-app-control/components/LaptopViewer.tsx` (connects to relay as `role=viewer`, renders live JPEG frames with `fadeDuration={0}`, exact `contain` touch-to-normalized coordinate mapping, two-step consent `CTRL / REL`, left/right click toggle, long-press right-click, scroll buttons, and compact keyboard drawer with `ESC/TAB/WIN/BKSP/ENTER` + typing input).
 - Redesigned `mobile-app-control/App.tsx` in a compact dark slate-and-amber retro workstation theme matching the Desktop GUI, with icon tabs (`LAN` / `RELAY` / `PC`), compact Audio & Quality rows, and inline Accessibility status chip. Verified with `npx tsc --noEmit` (0 errors).
+
+### 2026-12-27 07:11–07:19 IST — v1.1.0 Compact Drawer Desktop GUI, Uninstall/Reinstall & Versioned Release Push
+- Upgraded `desktop-gui/public/index.html`, `styles.css`, and `app.js` with a compact retro topbar (`v1.1.0`), icon-first tabs & dock, and collapsible slide-over `☰` drawer.
+- Bumped `desktop-gui/package.json` and `mobile-app-control/{app.json,package.json}` to `1.1.0` (view-only `mobile-app/` untouched at `1.0.0`).
+- Verified protocol parity across GUI and Android (`control-request`, `control-response`, `control-release`, `control-revoked`, `android-action`, `frame-meta`: all `True`).
+- Downloaded `biomechasoft-control-v1.1.0.apk` (`85.39 MB`, build `f2cf7595-3e44-4279-ad40-c20b17f5f08c`).
+- Built `Biomechasoft-Setup-1.1.0.msi`, uninstalled `1.0.0` (`exit 0`), installed `1.1.0` (`exit 0`), smoke-tested (`maxDevices=4, hasDrawer=True, hasV110=True, hasAndroidNav=True`).
+- Updated `AGENT.md` (added Versioning Policy, Compatibility Matrix, and MSI Uninstall/Reinstall guide) and `README.md` for `v1.1.0`.

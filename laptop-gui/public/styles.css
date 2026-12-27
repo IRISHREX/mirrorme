@@ -36,17 +36,36 @@ html, body {
 
 .app-shell { display: flex; flex-direction: column; width: 100vw; height: 100vh; overflow: hidden; }
 
-/* Retro Hardware Top Bar */
+/* Retro Hardware Top Bar (Compact) */
 .topbar {
-  height: 52px;
+  height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  padding: 0 10px;
   border-bottom: 2px solid #090a0d;
   background: linear-gradient(180deg, #252a34 0%, #1b1f27 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.drawer-toggle-btn {
+  width: 28px;
+  padding: 3px 0 !important;
+  font-size: 14px !important;
+  line-height: 1;
+}
+.ver-tag {
+  font-size: 9.5px;
+  color: var(--amber);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  vertical-align: middle;
+}
+.icon-btn {
+  width: 28px;
+  padding: 4px 0 !important;
+  font-size: 13px !important;
 }
 
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
@@ -163,19 +182,44 @@ html, body {
 .sharing-banner-left { display: flex; align-items: center; gap: 8px; }
 .sharing-banner-actions { display: flex; align-items: center; gap: 6px; }
 
-.workspace { flex: 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
-.workspace.sidebar-hidden .sidebar { display: none; }
+.workspace { flex: 1; display: flex; position: relative; min-height: 0; min-width: 0; overflow: hidden; }
 
-.sidebar {
-  width: 288px;
-  flex-shrink: 0;
-  border-right: 2px solid #090a0d;
+.drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 14, 0.5);
+  z-index: 25;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+.workspace:not(.sidebar-hidden) .drawer-backdrop {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sidebar.drawer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 248px;
+  z-index: 30;
+  border-right: 2px solid var(--amber);
   background: var(--bg-elev);
-  padding: 10px;
+  padding: 9px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
+  box-shadow: 8px 0 28px rgba(0, 0, 0, 0.65);
+  transform: translateX(0);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.workspace.sidebar-hidden .sidebar.drawer {
+  display: flex !important;
+  transform: translateX(-105%);
+  pointer-events: none;
 }
 
 .slot-selector-card {
@@ -234,7 +278,7 @@ html, body {
 .mode-tab {
   border: 1px solid transparent; border-radius: 4px; padding: 6px 2px;
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 10.5px; font-weight: 700;
+  font-size: 13px; font-weight: 700;
   background: transparent; color: var(--text-muted); cursor: pointer;
 }
 .mode-tab:hover { color: var(--text); }

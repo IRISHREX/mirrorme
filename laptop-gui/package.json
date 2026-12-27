@@ -1,13 +1,13 @@
 {
   "name": "biomechasoft-desktop-gui",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "author": "IRISHREX",
   "description": "Biomechasoft view-only screen & audio sharing desktop app (Local Wi-Fi, Online Relay, Phone→GUI and GUI→GUI).",
   "main": "electron-main.js",
   "scripts": {
-    "start": "node server.js",
-    "desktop": "electron .",
+    "start": "electron .",
+    "server": "node server.js",
     "dist:msi": "electron-builder --win msi"
   },
   "dependencies": {
@@ -15,22 +15,20 @@
     "qrcode": "^1.5.4",
     "ws": "^8.18.0"
   },
-  "devDependencies": {
-    "electron": "^35.0.0",
-    "electron-builder": "^26.0.12"
-  },
   "build": {
-    "appId": "com.biomechasoft.desktop",
+    "appId": "com.irishrex.biomechasoft",
     "productName": "Biomechasoft",
-    "artifactName": "Biomechasoft-Setup-${version}.${ext}",
+    "electronVersion": "35.7.5",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "files": [
       "electron-main.js",
       "preload.js",
       "server.js",
       "public/**/*",
+      "build/icon.ico",
       "package.json"
     ],
     "win": {
@@ -38,18 +36,19 @@
       "target": [
         {
           "target": "msi",
-          "arch": [
-            "x64"
-          ]
+          "arch": ["x64"]
         }
-      ]
+      ],
+      "signAndEditExecutable": false
     },
     "msi": {
       "oneClick": false,
       "perMachine": false,
+      "runAfterFinish": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Biomechasoft"
+      "shortcutName": "Biomechasoft",
+      "artifactName": "Biomechasoft-Setup-${version}.msi"
     }
   }
 }

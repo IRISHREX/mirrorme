@@ -3,6 +3,7 @@ const DEFAULT_RELAY_URL = 'wss://biomechasoft-relay.onrender.com';
 
 const els = {
   workspace: document.getElementById('workspace'),
+  drawerBackdrop: document.getElementById('drawerBackdrop'),
   toggleSidebarBtn: document.getElementById('toggleSidebarBtn'),
   toggleSidebarText: document.getElementById('toggleSidebarText'),
   manualBtn: document.getElementById('manualBtn'),
@@ -157,7 +158,7 @@ const detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true });
 let selectedSlotId = 1;
 let layoutMode = 'auto';
 let previousLayoutBeforeFocus = 'auto';
-let sidebarHidden = false;
+let sidebarHidden = true;
 let sessionInterfaces = [];
 let sessionHostName = 'Biomechasoft';
 
@@ -353,9 +354,9 @@ async function startWalkieTalkie(mode) {
 function stopWalkieTalkie() {
   pttActiveTarget = null;
   els.pttBtn.classList.remove('talking');
-  els.pttBtn.textContent = '🎙 Hold Mic';
+  els.pttBtn.textContent = '🎙';
   els.senderPttBtn.classList.remove('talking');
-  els.senderPttBtn.textContent = '🎙 Hold Mic';
+  els.senderPttBtn.textContent = '🎙';
 
   if (pttProcessor) { try { pttProcessor.disconnect(); } catch {} pttProcessor = null; }
   if (pttSource) { try { pttSource.disconnect(); } catch {} pttSource = null; }
@@ -1009,21 +1010,21 @@ function syncDockAndSettings() {
   els.requestCtrlBtn.disabled = !canControl;
   els.requestCtrlBtn.classList.toggle('ctrl-granted', slot.remoteControlGranted);
   els.requestCtrlBtn.textContent = slot.remoteControlGranted
-    ? 'Release Ctrl'
+    ? '✕ Ctrl'
     : slot.remoteControlPending
-    ? 'Asking…'
-    : 'Take Ctrl';
+    ? '…'
+    : '⊕ Ctrl';
   els.androidNavGroup.classList.toggle('hidden', !slot.remoteControlGranted);
 
   els.pttBtn.disabled = !slot.connected;
 
-  els.landscapeBtn.textContent = slot.landscapeMode === 'auto' ? 'Land: Auto' : slot.landscapeMode === '16:9' ? 'Land: 16:9' : 'Full';
+  els.landscapeBtn.textContent = slot.landscapeMode === 'auto' ? '▭ Auto' : slot.landscapeMode === '16:9' ? '▭ 16:9' : '▭ Full';
   els.landscapeBtn.classList.toggle('active', slot.landscapeMode !== 'full');
   els.fillModeBtn.textContent = slot.fillMode === 'fill' ? 'Fill' : 'Fit';
   els.fillModeBtn.classList.toggle('active', slot.fillMode === 'fill');
 
   els.muteBtn.classList.toggle('active', !slot.audioMuted);
-  els.muteBtn.textContent = slot.audioMuted ? 'Audio: OFF' : 'Audio: ON';
+  els.muteBtn.textContent = slot.audioMuted ? '🔇' : '🔊';
   els.zoomVal.textContent = `${Math.round(slot.zoomFactor * 100)}%`;
 
   els.recordBtn.classList.toggle('recording', Boolean(recordingSlotId));
@@ -1889,12 +1890,13 @@ document.querySelectorAll('.mode-tab').forEach((btn) => {
   });
 });
 
-els.toggleSidebarBtn.addEventListener('click', () => {
-  sidebarHidden = !sidebarHidden;
+const toggleDrawer = (forceHide) => {
+  sidebarHidden = typeof forceHide === 'boolean' ? forceHide : !sidebarHidden;
   els.workspace.classList.toggle('sidebar-hidden', sidebarHidden);
-  els.toggleSidebarText.textContent = sidebarHidden ? 'Panel' : 'Hide';
-  requestAnimationFrame(() => updateGridLayout());
-});
+  els.toggleSidebarText.textContent = sidebarHidden ? '☰' : '✕';
+};
+els.toggleSidebarBtn.addEventListener('click', () => toggleDrawer());
+els.drawerBackdrop?.addEventListener('click', () => toggleDrawer(true));
 
 els.settingsBtn.addEventListener('click', () => els.settingsModal.classList.remove('hidden'));
 els.closeSettingsBtn.addEventListener('click', () => els.settingsModal.classList.add('hidden'));
@@ -2087,6 +2089,7 @@ setInterval(() => {
 }, 1000);
 
 (async () => {
+  toggleDrawer(true);
   const savedRelay = localStorage.getItem('biomechasoft_relay_url') || DEFAULT_RELAY_URL;
   els.relayUrlInput.value = savedRelay;
   await loadSessions();

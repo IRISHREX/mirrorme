@@ -1,172 +1,62 @@
-# Biomechasoft
+# Biomechasoft (v1.1.0)
 
-**Biomechasoft** is a view-only screen and audio sharing suite for **Windows** and **Android**.  
-Share your phone screen (with internal audio) or another laptop screen over **Local Wi-Fi** or across the **Internet**—with **no remote mouse/keyboard control**.
+**Biomechasoft** is a compact, retro-styled screen sharing, audio streaming, and consent-based remote control suite for **Windows** and **Android** — plus zero-install desktop browser screen sharing (`/share`).
 
-> **Pre-configured Relay Server:** `wss://biomechasoft-relay.onrender.com` (ready to use out of the box—see [Self-Hosting Your Own Relay Server](#self-hosting-your-own-relay-server) if you want your own).
-
----
-
-## Features
-
-- **Phone → Laptop (Local Wi-Fi):** Scan a QR code and tap **Allow** on Android to mirror screen + internal audio over the same Wi-Fi network.
-- **Phone → Laptop (Online / Internet):** Works across different Wi-Fi networks or mobile data using a TeamViewer-style **9-digit Session ID + 6-digit PIN** (or Online QR code).
-- **GUI → GUI (Laptop → Laptop):** Share a full monitor or specific window from one Biomechasoft desktop app to another over **Local Wi-Fi** or **Online Relay** (view-only).
-- **Audio Sharing (Android 10+):** Stream internal app audio (`AudioPlaybackCapture`) with **Phone / Laptop / Both** routing plus live **Mute** & **Volume** controls.
-- **Simple, Clean Controls:**
-  - Exact frame display (no forced auto-zoom or auto-cropping)
-  - Manual **Zoom (`−` / `100%` / `+`)**, **Rotate 90°**, **Landscape** toggle, and **Fullscreen**
-  - **Screenshot (`.png`)** and **Screen Record (`.webm`)** saved locally
-  - Collapsible **Connect** sidebar and a clean **Settings** modal
-- **Strict Security:**
-  - **View-only** everywhere (senders cannot be controlled remotely)
-  - In **Local Wi-Fi** mode, the GUI only accepts loopback (`127.0.0.1`) so other laptops on the same Wi-Fi cannot view your QR code or stream, and the phone must be on the **exact same private Wi-Fi subnet**
-  - In **Online** mode, sessions require a matching **9-digit Session ID + 6-digit PIN**, and the relay server never stores or logs frames
+> **Live Relay Server:** `https://biomechasoft-relay.onrender.com` (`wss://biomechasoft-relay.onrender.com/relay`)
 
 ---
 
-## Downloads
+## Downloads (`biomechasoft` branch)
 
-Download the latest installers directly from GitHub (`biomechasoft` branch):
+| Component | Version | File | Purpose |
+| --- | --- | --- | --- |
+| **Windows Desktop GUI** | `v1.1.0` | [`releases/Biomechasoft-Setup-1.1.0.msi`](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/Biomechasoft-Setup-1.1.0.msi) | Compact retro drawer GUI, 4-device grid, landscape auto-crop, Saved Peers/Ping, consent remote control (Windows & Android), walkie-talkie mic, Quick Manual (`i`) |
+| **Android Control + PC Viewer** | `v1.1.0` | [`releases/biomechasoft-control-v1.1.0.apk`](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/biomechasoft-control-v1.1.0.apk) | Share phone screen + consent-based `AccessibilityService` control **AND** **`PC` tab** to view & control your laptop from your phone |
+| **Android View-Only** | `v1.0.0` | [`releases/biomechasoft.apk`](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/biomechasoft.apk) | View-only phone screen & audio sharing (no `AccessibilityService`) |
 
-| Platform | File | Direct Download |
-| --- | --- | --- |
-| **Windows (x64)** | `Biomechasoft-Setup-1.0.0.msi` | [Download MSI](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/Biomechasoft-Setup-1.0.0.msi) |
-| **Android (10+)** | `biomechasoft.apk` | [Download APK](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/biomechasoft.apk) |
-
----
-
-## Installation
-
-### Windows Desktop App (`Biomechasoft-Setup-1.0.0.msi`)
-1. Download **`Biomechasoft-Setup-1.0.0.msi`** from Releases.
-2. Double-click to install. *(Because the installer is unsigned, Windows SmartScreen may show a warning—click **More info → Run anyway**.)*
-3. Launch **Biomechasoft** from your Desktop or Start Menu.
-4. On first launch, if **Windows Defender Firewall** prompts, allow **Private networks** only *(do not check Public networks)*.
-
-### Android App (`biomechasoft.apk`)
-1. Download **`biomechasoft.apk`** onto your Android phone.
-2. Open the file and allow **"Install unknown apps"** if prompted.
-3. Launch **Biomechasoft** and grant permissions when requested:
-   - **Camera** (to scan pairing QR codes)
-   - **Microphone / Record Audio** (required by Android 10+ for internal playback audio capture)
-   - **Notifications** (for the persistent sharing notification & Stop button)
+> Both Android APKs use different package names (`com.biomechasoft.app` and `com.biomechasoft.control`), so they can be installed side-by-side.
 
 ---
 
-## How to Use
+## What's New in v1.1.0
 
-### 1. Local Wi-Fi (Phone → Laptop)
-1. Connect both your Windows laptop and Android phone to the **same Wi-Fi network**.
-2. Open **Biomechasoft** on your laptop (defaults to the **Local Wi-Fi** tab showing a QR code).
-3. Open **Biomechasoft** on your phone → **Local Wi-Fi** → choose **Audio Output** (`Both`, `Laptop`, or `Phone`) → tap **Scan QR Code on Laptop**.
-4. Tap **Start now / Allow** on the Android system prompt.
-
-> **Manual fallback:** Copy the **IP**, **Port** (`4789`), and **Token** shown under the QR code and enter them in the phone app's **Enter Local IP & Token Manually** section.
-
-### 2. Online / Internet (Phone → Laptop)
-1. Open **Biomechasoft** on your laptop → switch to the **Online** tab.
-   - The Relay URL is already pre-filled (`wss://biomechasoft-relay.onrender.com`). You can view or change it anytime in **Settings → Online Relay Server URL**.
-2. Click **Start Online**. You will see a **9-digit Session ID**, **6-digit PIN**, and an **Online QR code**.
-3. On your Android phone → open the **Online (Internet)** tab → scan the **Online QR code** (or type the ID & PIN) → tap **Start now / Allow**.
-
-> *Free Render tip:* The default relay sleeps after ~15 minutes of inactivity, so the first connection after being idle may take ~30–50 seconds to wake up.
-
-### 3. GUI → GUI (Laptop → Laptop, View-Only)
-1. On the **Receiver** laptop: open **Local Wi-Fi** (note IP, Port, Token) or **Online** (click **Start Online** and note the 9-digit ID + 6-digit PIN).
-2. On the **Sender** laptop: open the **Share GUI** tab.
-   - Click **Refresh** and choose a **Screen** or **Window**.
-   - Pick **Local Wi-Fi** (enter receiver IP, Port, Token) or **Online Relay** (enter 9-digit ID + 6-digit PIN).
-   - Click **Start Sharing**.
-
-### Controls & Settings
-- **Bottom Dock:** `Rotate`, `Landscape`, manual zoom (`−` / `100%` / `+`), `Audio: ON/OFF`, `Shot` (PNG screenshot), `Record` (`.webm` video), `Full` (fullscreen), `Stop`.
-- **Settings (top right):**
-  - **Stream Quality:** `Fast` (540p / 20fps), `Balanced` (720p / 15fps), `Safe HD` (1080p / 10fps), or custom sliders
-  - **Phone Audio Output:** `Both` / `Laptop Only` / `Phone Only` + Volume slider
-  - **Network:** Local Wi-Fi interface selector & **Online Relay Server URL**
-  - **Live Stats:** Device, Resolution, FPS, Bandwidth
+- **Compact Retro Drawer GUI (Windows & Android):** Sleek dark slate-and-amber workstation styling, icon-first controls, slide-over `☰` drawer on desktop for maximum video stage space, and built-in **Quick Manual (`i`)**.
+- **Up to 4 Devices Simultaneously:** `A / 1 / 2 / 4` grid layout across Local Wi-Fi and Online Relay with per-tile controls.
+- **Automatic Landscape Video Fix:** Detects and crops black letterbox/pillarbox bars from landscape videos inside portrait phone streams (`▭ Auto → 16:9 → Full` + `Fit / Fill`).
+- **Saved Sessions & Direct Ping → Allow:** Permanent 9-digit Device ID, live online LEDs, and one-click **Ping** to request view access.
+- **Two-Step Consent Remote Control:**
+  - **Windows → Windows:** Win32 `SendInput` helper with red safety banner & **`Ctrl+Alt+Shift+Q`** panic revoke hotkey.
+  - **Windows → Android:** Consent-gated `AccessibilityService` with **Back (`◀`) / Home (`●`) / Recents (`■`)** dock buttons and notification **Stop Control**.
+  - **Android → Windows (`PC` tab):** View your laptop live on your phone and control mouse/right-click/scroll/keyboard after clicking **Allow Control** on the laptop.
+- **Walkie-Talkie Mic (`🎙`):** Push-to-talk 16 kHz mono audio over the existing WebSocket connection (zero extra connections, low lag).
+- **Zero-Install Browser Share Link (`/share`):** Share `https://biomechasoft-relay.onrender.com/share?code=<ID>&pin=<PIN>` with any desktop browser to view their screen with no app install.
 
 ---
 
-## Self-Hosting Your Own Relay Server
+## Quick Setup & Guides
 
-You can keep using the built-in relay (`wss://biomechasoft-relay.onrender.com`), **or** deploy your own private copy on **Render** in ~2 minutes.
+- **Full Developer/Agent Guide, DFD, Versioning & MSI Uninstall/Reinstall:** [`AGENT.md`](AGENT.md)
+- **Android Apps & Android 13+ Restricted Settings Fix:** [`ANDROID_REMOTE_CONTROL.md`](ANDROID_REMOTE_CONTROL.md)
+- **Work Log:** [`MEMORY.md`](MEMORY.md) | **Task Tracker:** [`TASK.md`](TASK.md)
 
-### Which Files to Copy
-Copy only the **`relay-server/`** folder from the **`biomechasoft`** branch (plus `render.yaml` if using a Render Blueprint):
+### Android 13+ Accessibility Note (for `Biomechasoft Control`)
+If **Biomechasoft Control** is grayed out in **Settings → Accessibility → Downloaded apps**:
+1. Tap it once → tap **OK**.
+2. Open **Settings → Apps → App management → Biomechasoft Control**.
+3. Tap **⋮** (top right) → **Allow restricted settings** and confirm PIN/fingerprint.
+4. Return to **Accessibility → Downloaded apps → Biomechasoft Control** and turn it **On**.
 
-```text
-relay-server/
-├── package.json    # Node.js metadata & ws dependency
-├── server.js       # WebSocket relay server (ID + PIN gated, zero storage)
-└── Dockerfile      # Optional container build file
-```
-
-### Deploy on Render (Manual Web Service)
-1. Push your repo (with `relay-server/` in it) to your own GitHub account.
-2. Go to [render.com](https://render.com) → **New + → Web Service** → connect your repository.
-3. Use these exact settings:
-   - **Branch:** `biomechasoft` *(or `main` if you copied `relay-server/` there)*
-   - **Root Directory:** `relay-server`
-   - **Runtime:** `Node`
-   - **Plan:** `Free`
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Health Check Path:** `/health`
-4. Click **Create Web Service**. Once live, Render gives you a URL like:
-   ```text
-   https://your-service-name.onrender.com
-   ```
-5. Convert `https://` to **`wss://`**:
-   ```text
-   wss://your-service-name.onrender.com
-   ```
-6. Verify it works by opening `https://your-service-name.onrender.com/health` in a browser—it should return:
-   ```json
-   {"service":"Biomechasoft Relay Server","status":"ok","activeSessions":0}
-   ```
-7. Paste `wss://your-service-name.onrender.com` into **Settings → Online Relay Server URL** in the **Biomechasoft** desktop app (and into the **Online** tab on your Android phone if connecting manually).
-
-### Deploy on Render (Blueprint via `render.yaml`)
-If you forked this repo, `render.yaml` is already in the root of branch **`biomechasoft`**. In Render, click **New + → Blueprint**, select your fork, and Render configures everything automatically.
-
----
-
-## Repository Branches
-
-| Branch | Contents |
-| --- | --- |
-| **`biomechasoft`** | Latest **Biomechasoft** desktop app (`laptop-gui/`), Android app with audio & online mode (`mobile-app/`), and `relay-server/` |
-| **`distribution`** | Earlier **Phone Mirror** Windows `.msi` edition (strict local Wi-Fi only) |
-| **`main`** | Initial **Phone Mirror** source code |
-
----
-
-## Building From Source (Optional)
-
-### Windows Desktop MSI
+### Uninstall / Reinstall Windows MSI
 ```powershell
-cd laptop-gui
-npm install
-npm run dist:msi
-# Output: laptop-gui/dist/Biomechasoft-Setup-1.0.0.msi
-```
-
-### Android APK (Expo Cloud — No Local Android Studio Needed)
-```powershell
-cd mobile-app
-npm install
-npm install -g eas-cli
-eas login
-eas build --platform android --profile preview
+Get-Process -Name "Biomechasoft" -ErrorAction SilentlyContinue | Stop-Process -Force
+msiexec.exe /x "Biomechasoft-Setup-1.0.0.msi" /qn /norestart
+msiexec.exe /i "Biomechasoft-Setup-1.1.0.msi" /qn /norestart
 ```
 
 ---
 
-## Troubleshooting
+## Compatibility
 
-- **Phone cannot connect in Local Wi-Fi mode:** Make sure both devices are on the **exact same Wi-Fi** (not Guest Wi-Fi / mobile data), and verify Windows Firewall allows **Biomechasoft** on **Private networks**.
-- **No sound from certain apps (e.g., Netflix, banking apps):** Android allows individual apps to block `AudioPlaybackCapture` for DRM/privacy reasons—video continues normally.
-- **Online mode takes long on first connect:** Free Render instances sleep after 15 minutes of idle time; wait ~30–50 seconds and retry.
-- **MSI install fails:** Close any running **Biomechasoft** window from Task Manager before reinstalling or upgrading.
+- **Desktop MSI `v1.1.0`** ↔ **View-Only APK `v1.0.0`**: Full view-only, audio, 4-device, and auto-landscape support.
+- **Desktop MSI `v1.1.0`** ↔ **Control APK `v1.1.0`**: Full bidirectional view & consent-based remote control (Local Wi-Fi and Online Relay) + Android `◀ ● ■` nav buttons.
+- **Render Relay (`biomechasoft-relay`)**: Supports `/health`, `/share`, `/relay` (viewer/sender/register presence/ping), and viewer → sender `'A' 'U'` audio.

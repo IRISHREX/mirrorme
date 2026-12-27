@@ -168,6 +168,63 @@ flowchart LR
 
 ---
 
+## Versioning Policy (`MAJOR.MINOR.PATCH`)
+Biomechasoft uses **Semantic Versioning** across each independently distributed component:
+- **MAJOR** (`2.0.0`): Breaking WebSocket protocol changes (old APK/MSI cannot talk to new server/GUI).
+- **MINOR** (`1.1.0`): New backward-compatible features (e.g., compact drawer UI, Phone-to-Laptop `PC` mode, Android consent control, walkie-talkie mic).
+- **PATCH** (`1.1.1`): Bug fixes, UI polish, or small compatibility tweaks.
+
+### Artifact Naming Convention (`releases/`)
+| Component | Source Folder | Package / App ID | Release File |
+| --- | --- | --- | --- |
+| Windows Desktop GUI | `laptop-gui/` | `com.irishrex.biomechasoft` | `releases/Biomechasoft-Setup-<ver>.msi` |
+| Android View-Only | `mobile-app/` | `com.biomechasoft.app` | `releases/biomechasoft.apk` (currently `1.0.0`) |
+| Android Control + PC Viewer | `mobile-app-control/` | `com.biomechasoft.control` | `releases/biomechasoft-control-v<ver>.apk` |
+
+*(Where to bump: `laptop-gui/package.json` `"version"`, `mobile-app-control/app.json` `"expo.version"` & `package.json` `"version"`. EAS manages Android `versionCode` remotely.)*
+
+### Compatibility Matrix
+| Desktop MSI | View-Only APK (`1.0.0`) | Control APK (`v1.1.0`) | Relay Server (`bc569de+`) |
+| --- | --- | --- | --- |
+| **v1.1.0** | Fully compatible (view-only, 4 devices, auto-landscape) | Fully compatible (view + consent control + Back/Home/Recents + PC mode) | Fully compatible (`/relay`, `/share`, `/health`, presence, ping, `AU` audio) |
+
+---
+
+## Uninstall & Reinstall Windows MSI
+
+Always close any running `Biomechasoft.exe` process before uninstalling or upgrading.
+
+### Method 1: PowerShell (Silent Uninstall + Reinstall)
+```powershell
+# 1. Stop running app
+Get-Process -Name "Biomechasoft" -ErrorAction SilentlyContinue | Stop-Process -Force
+
+# 2. Uninstall any previous version by ProductCode (WiX / MSI)
+$old = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*","HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -like "Biomechasoft*" }
+if ($old) {
+  foreach ($entry in $old) {
+    if ($entry.PSChildName -match "^\{.*\}$") {
+      Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) /qn /norestart" -Wait
+    }
+  }
+}
+
+# Or uninstall using an existing MSI file directly:
+msiexec.exe /x "Biomechasoft-Setup-1.0.0.msi" /qn /norestart
+
+# 3. Install new version
+Start-Process msiexec.exe -ArgumentList "/i `"Biomechasoft-Setup-1.1.0.msi`" /qn /norestart" -Wait
+```
+
+### Method 2: Windows GUI
+1. Open **Settings → Apps → Installed apps → Biomechasoft → Uninstall**.
+2. Double-click **`Biomechasoft-Setup-1.1.0.msi`** (if SmartScreen appears: **More info → Run anyway**).
+
+*(Note: Saved peers and permanent Device ID live in `%APPDATA%\biomechasoft-desktop-gui\biomechasoft-peers.json` and persist across reinstalls/upgrades.)*
+
+---
+
 ## Common Commands
 
 ```powershell
@@ -183,7 +240,7 @@ cd laptop-gui
 npx --yes electron-builder --win msi
 
 # Silent install locally
-msiexec.exe /i "Biomechasoft-Setup-1.0.0.msi" /qn /norestart
+msiexec.exe /i "Biomechasoft-Setup-1.1.0.msi" /qn /norestart
 
 # Type-check & build Android Control APK
 cd mobile-app-control
