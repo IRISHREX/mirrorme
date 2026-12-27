@@ -78,3 +78,9 @@
 - Replaced Desktop GUI emojis with uniform inline SVG stroke icons and persisted `Share` tab inputs in `localStorage`.
 - Added loopback-only **AI Connector API** (`/api/ai/status`, `/api/ai/frame`, `/api/ai/action`, consent-gated by `slot.controlAllowed`) + `desktop-gui/ai-connector.js` CLI (E2E verified: `403` before consent, `200` after Allow Control).
 - Bumped Desktop & Control APK to `v1.2.0`, passed `tsc --noEmit` & `node -c`, queued EAS build `b6fde466-3222-4bc1-8ca5-7ad101ee9ea4` (3.3 MB in 4s), and started `Biomechasoft-Setup-1.2.0.msi` build.
+
+### 2026-12-27 09:27–09:32 IST — v1.2.0 MSI Install, Smoke Test & Control APK Download
+- Built `Biomechasoft-Setup-1.2.0.msi` (92.95 MB), copied to `Biomechasoft-Installers\`, uninstalled `1.1.0` (`exit 0`), and installed `1.2.0` (`exit 0`).
+- Smoke-tested installed `Biomechasoft.exe` on port `4789`: `/api/session` (`maxDevices=4`), `/api/share-session` (`hasQr=True`), `/api/ai/status` (`ok=True, slots=4`), `/` (`hasV120=True, hasShareLanHostFields=True`).
+- EAS build `b6fde466-3222-4bc1-8ca5-7ad101ee9ea4` (`v1.2.0`) finished (`455s`); downloaded `biomechasoft-control-v1.2.0.apk` (`87.81 MB`) to `Biomechasoft-Installers\biomechasoft-control-v1.2.0.apk`.
+- Updated `README.md`, `TASK.md`, and `MEMORY.md` (kept well under 500 lines) and synced docs to `Biomechasoft-Installers\`.
