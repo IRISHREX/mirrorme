@@ -24,8 +24,9 @@ import ScreenMirror, {
   addStatusListener,
   isNativeMirrorAvailable,
 } from './modules/screen-mirror/src';
+import LaptopViewer from './components/LaptopViewer';
 
-type AppMode = 'local' | 'online';
+type AppMode = 'local' | 'online' | 'pc';
 type QualityPreset = 'fast' | 'balanced' | 'sharp';
 
 interface LocalPairing {
@@ -47,15 +48,15 @@ interface OnlinePairing {
 type PairingTarget = LocalPairing | OnlinePairing;
 
 const PRESETS: Record<QualityPreset, { label: string; fps: number; quality: number; maxWidth: number }> = {
-  fast: { label: 'Fast', fps: 20, quality: 50, maxWidth: 540 },
-  balanced: { label: 'Balanced', fps: 15, quality: 65, maxWidth: 720 },
-  sharp: { label: 'Safe HD', fps: 10, quality: 70, maxWidth: 1080 },
+  fast: { label: 'FAST', fps: 20, quality: 50, maxWidth: 540 },
+  balanced: { label: 'BAL', fps: 15, quality: 65, maxWidth: 720 },
+  sharp: { label: 'HD', fps: 10, quality: 70, maxWidth: 1080 },
 };
 
-const AUDIO_MODES: { key: AudioMode; label: string; desc: string }[] = [
-  { key: 'phone', label: 'Phone', desc: 'Silent on laptop' },
-  { key: 'laptop', label: 'Laptop', desc: 'Stream sound' },
-  { key: 'both', label: 'Both', desc: 'Phone + Laptop' },
+const AUDIO_MODES: { key: AudioMode; icon: string; label: string }[] = [
+  { key: 'phone', icon: '🔇', label: 'PHONE' },
+  { key: 'laptop', icon: '💻', label: 'PC' },
+  { key: 'both', icon: '🔊', label: 'BOTH' },
 ];
 
 function parsePairingString(raw: string): PairingTarget | null {
@@ -107,7 +108,7 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [pairing, setPairing] = useState<PairingTarget | null>(null);
   const [status, setStatus] = useState<MirrorStatus>('idle');
-  const [statusMsg, setStatusMsg] = useState('Scan the QR code on Biomechasoft GUI to connect.');
+  const [statusMsg, setStatusMsg] = useState('Scan QR on Biomechasoft GUI or switch to PC tab.');
   const [preset, setPreset] = useState<QualityPreset>('balanced');
   const [audioMode, setAudioMode] = useState<AudioMode>('both');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
@@ -144,7 +145,7 @@ export default function App() {
       const fromName = event.fromName || 'Helper';
       Alert.alert(
         'Remote Control Request',
-        `${fromName} is asking to control your phone screen (taps, swipes, Back/Home, typing).\n\nYou can revoke control anytime from this app or the notification.`,
+        `${fromName} wants to control your phone (taps, swipes, Back/Home, typing).\n\nRevoke anytime from app or notification.`,
         [
           {
             text: 'Deny',
@@ -167,12 +168,8 @@ export default function App() {
     });
     const ctrlSub = addControlStateListener((event) => {
       setControlAllowed(event.allowed);
-      if (!event.allowed) {
-        setControlHelperName('');
-      }
-      if (event.reason) {
-        setStatusMsg(event.reason);
-      }
+      if (!event.allowed) setControlHelperName('');
+      if (event.reason) setStatusMsg(event.reason);
     });
     const a11ySub = addAccessibilityStatusListener((event) => {
       setAccessibilityEnabled(event.enabled);
@@ -206,10 +203,7 @@ export default function App() {
 
   const triggerAllowAndMirror = async (target: PairingTarget) => {
     if (!isNativeMirrorAvailable()) {
-      Alert.alert(
-        'Native build required',
-        'Install the Biomechasoft EAS APK build to use screen & audio sharing.'
-      );
+      Alert.alert('Native build required', 'Install the Biomechasoft Control EAS APK.');
       return;
     }
 
@@ -218,7 +212,7 @@ export default function App() {
     const deviceName = `Android ${Platform.Version}`;
 
     setStatus('requesting');
-    setStatusMsg('Tap "Start now" / "Allow" on your phone to begin sharing...');
+    setStatusMsg('Tap "Start now" / "Allow" on prompt…');
 
     try {
       if (target.mode === 'online') {
@@ -245,7 +239,7 @@ export default function App() {
       }
     } catch (err: any) {
       setStatus('error');
-      setStatusMsg(err?.message || 'Could not start screen sharing.');
+      setStatusMsg(err?.message || 'Could not start sharing.');
     }
   };
 
@@ -253,7 +247,7 @@ export default function App() {
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        Alert.alert('Camera Permission Needed', 'Allow camera access to scan the QR code.');
+        Alert.alert('Camera Needed', 'Allow camera access to scan QR codes.');
         return;
       }
     }
@@ -266,11 +260,9 @@ export default function App() {
     const parsed = parsePairingString(result.data);
     if (!parsed) {
       scanLocked.current = true;
-      Alert.alert(
-        'Invalid QR Code',
-        'Scan the QR code shown inside the Biomechasoft GUI on your laptop.',
-        [{ text: 'Try Again', onPress: () => { scanLocked.current = false; } }]
-      );
+      Alert.alert('Invalid QR', 'Scan the QR code in Biomechasoft Desktop GUI.', [
+        { text: 'Retry', onPress: () => { scanLocked.current = false; } },
+      ]);
       return;
     }
 
@@ -284,13 +276,13 @@ export default function App() {
       setSessionPin(parsed.pin);
     }
     setStatus('connected');
-    setStatusMsg(`Paired (${parsed.mode === 'online' ? 'Online' : 'Local Wi-Fi'}). Requesting permission...`);
+    setStatusMsg(`Paired (${parsed.mode === 'online' ? 'Relay' : 'LAN'}). Starting…`);
     void triggerAllowAndMirror(parsed);
   };
 
   const handleLocalManualConnect = () => {
     if (!manualHost.trim() || !manualToken.trim()) {
-      Alert.alert('Missing Details', 'Enter both laptop IP address and token.');
+      Alert.alert('Missing Details', 'Enter IP and token.');
       return;
     }
     const target: LocalPairing = {
@@ -308,7 +300,7 @@ export default function App() {
   const handleOnlineConnect = () => {
     const cleanCode = sessionCode.replace(/\D/g, '');
     if (!relayUrl.trim() || cleanCode.length < 6 || sessionPin.trim().length < 4) {
-      Alert.alert('Missing Details', 'Enter Relay URL, 9-digit Session ID, and PIN.');
+      Alert.alert('Missing Details', 'Enter Relay URL, ID, and PIN.');
       return;
     }
     const target: OnlinePairing = {
@@ -324,13 +316,9 @@ export default function App() {
 
   const handleAudioModeChange = async (next: AudioMode) => {
     setAudioMode(next);
-    if (next !== 'phone') {
-      await ensurePermissions(true);
-    }
+    if (next !== 'phone') await ensurePermissions(true);
     if (status === 'mirroring' || status === 'paused') {
-      try {
-        await ScreenMirror.setAudioMode(next);
-      } catch {}
+      try { await ScreenMirror.setAudioMode(next); } catch {}
     }
   };
 
@@ -338,9 +326,7 @@ export default function App() {
     setPreset(next);
     if (status === 'mirroring' || status === 'paused') {
       const cfg = PRESETS[next];
-      try {
-        await ScreenMirror.updateConfig(cfg.fps, cfg.quality, cfg.maxWidth);
-      } catch {}
+      try { await ScreenMirror.updateConfig(cfg.fps, cfg.quality, cfg.maxWidth); } catch {}
     }
   };
 
@@ -356,37 +342,34 @@ export default function App() {
 
   const handlePauseToggle = async () => {
     try {
-      if (status === 'paused') {
-        await ScreenMirror.resumeMirroring();
-      } else {
-        await ScreenMirror.pauseMirroring();
-      }
+      if (status === 'paused') await ScreenMirror.resumeMirroring();
+      else await ScreenMirror.pauseMirroring();
     } catch {}
   };
 
   const statusColor =
     status === 'mirroring'
-      ? '#22c55e'
+      ? '#38c98a'
       : status === 'requesting' || status === 'paused' || status === 'connected'
-      ? '#f59e0b'
+      ? '#e6a832'
       : status === 'error'
-      ? '#ef4444'
-      : '#64748b';
+      ? '#d9534f'
+      : '#5c6577';
 
   const statusLabel =
     status === 'mirroring'
-      ? 'Live'
+      ? 'LIVE'
       : status === 'paused'
-      ? 'Paused'
+      ? 'PAUSE'
       : status === 'requesting'
-      ? 'Allow Prompt'
+      ? 'ALLOW'
       : status === 'connected'
-      ? 'Paired'
+      ? 'LINK'
       : status === 'error'
-      ? 'Error'
+      ? 'ERR'
       : status === 'stopped'
-      ? 'Stopped'
-      : 'Ready';
+      ? 'STOP'
+      : 'IDLE';
 
   if (scanning) {
     return (
@@ -399,13 +382,11 @@ export default function App() {
           onBarcodeScanned={handleBarcodeScanned}
         />
         <View style={styles.scannerOverlay}>
-          <Text style={styles.scannerTitle}>Scan Biomechasoft QR</Text>
+          <Text style={styles.scannerTitle}>SCAN BIOMECHASOFT QR</Text>
           <View style={styles.scannerFrame} />
-          <Text style={styles.scannerHint}>
-            Works for both Local Wi-Fi and Online Relay QR codes.
-          </Text>
+          <Text style={styles.scannerHint}>LAN Wi-Fi or Online Relay QR code</Text>
           <Pressable style={styles.cancelScanBtn} onPress={() => setScanning(false)}>
-            <Text style={styles.cancelScanText}>Cancel</Text>
+            <Text style={styles.cancelScanText}>✕ CANCEL</Text>
           </Pressable>
         </View>
       </View>
@@ -415,74 +396,33 @@ export default function App() {
   return (
     <SafeAreaView style={styles.root}>
       <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.header}>
+
+      {/* Retro Hardware Header */}
+      <View style={styles.header}>
+        <View style={styles.brandRow}>
+          <View style={styles.brandBadge}>
+            <Text style={styles.brandBadgeText}>BM</Text>
+          </View>
           <View>
-            <Text style={styles.title}>Biomechasoft Control</Text>
-            <Text style={styles.subtitle}>Screen Share + Consent Remote Control</Text>
-          </View>
-          <View style={styles.statusPill}>
-            <View style={[styles.dot, { backgroundColor: statusColor }]} />
-            <Text style={styles.statusText}>{statusLabel}</Text>
+            <Text style={styles.title}>BIOMECHASOFT</Text>
+            <Text style={styles.subtitle}>CONTROL TERMINAL v1.0</Text>
           </View>
         </View>
-
-        {controlAllowed && (
-          <View style={styles.controlBanner}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.controlBannerTitle}>REMOTE CONTROL ACTIVE</Text>
-              <Text style={styles.controlBannerSub}>
-                {controlHelperName ? `${controlHelperName} can touch & type.` : 'Helper can touch & type.'}
-              </Text>
-            </View>
-            <Pressable
-              style={styles.revokeBtn}
-              onPress={() => void ScreenMirror.setRemoteControlAllowed(false, 'Revoked on phone')}
-            >
-              <Text style={styles.revokeBtnText}>Stop Ctrl</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {/* Remote Control Accessibility Setup Card */}
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardLabel}>REMOTE CONTROL (CONSENT)</Text>
-            <View style={styles.a11yPill}>
-              <View
-                style={[
-                  styles.dot,
-                  { backgroundColor: accessibilityEnabled ? '#22c55e' : '#f59e0b' },
-                ]}
-              />
-              <Text style={styles.a11yPillText}>
-                {accessibilityEnabled ? 'Ready' : 'Disabled'}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.a11yDesc}>
-            {accessibilityEnabled
-              ? 'Accessibility is enabled. Mirroring still starts view-only until you tap Allow Control.'
-              : 'Enable Biomechasoft Control in Settings -> Accessibility. On Android 13+, first tap App Info -> 3 dots -> Allow restricted settings.'}
-          </Text>
-          <Pressable
-            style={styles.secondaryBtn}
-            onPress={() => void ScreenMirror.openAccessibilitySettings()}
-          >
-            <Text style={styles.secondaryBtnText}>
-              {accessibilityEnabled ? 'Manage Accessibility Setting' : 'Open Accessibility Settings'}
-            </Text>
-          </Pressable>
+        <View style={styles.statusPill}>
+          <View style={[styles.led, { backgroundColor: statusColor }]} />
+          <Text style={styles.statusText}>{statusLabel}</Text>
         </View>
+      </View>
 
-        {/* Mode Switcher */}
+      <ScrollView contentContainerStyle={styles.container}>
+        {/* Compact Icon Mode Tabs */}
         <View style={styles.modeTabs}>
           <Pressable
             style={[styles.modeTab, appMode === 'local' && styles.modeTabActive]}
             onPress={() => setAppMode('local')}
           >
             <Text style={[styles.modeTabText, appMode === 'local' && styles.modeTabTextActive]}>
-              Local Wi-Fi
+              📡 LAN
             </Text>
           </Pressable>
           <Pressable
@@ -490,173 +430,241 @@ export default function App() {
             onPress={() => setAppMode('online')}
           >
             <Text style={[styles.modeTabText, appMode === 'online' && styles.modeTabTextActive]}>
-              Online (Internet)
+              🌐 RELAY
+            </Text>
+          </Pressable>
+          <Pressable
+            style={[styles.modeTab, appMode === 'pc' && styles.modeTabActive]}
+            onPress={() => setAppMode('pc')}
+          >
+            <Text style={[styles.modeTabText, appMode === 'pc' && styles.modeTabTextActive]}>
+              🖥 PC
             </Text>
           </Pressable>
         </View>
 
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>STATUS</Text>
-          <View style={styles.statusRow}>
-            {status === 'requesting' && <ActivityIndicator color="#f59e0b" style={{ marginRight: 10 }} />}
-            <Text style={styles.statusMessage}>{statusMsg}</Text>
-          </View>
-          {pairing && (
-            <View style={styles.pairingMeta}>
-              <Text style={styles.metaText}>
-                Mode: <Text style={styles.metaVal}>{pairing.mode === 'online' ? 'Online Relay' : 'Local Wi-Fi'}</Text>
-              </Text>
-              <Text style={styles.metaText}>
-                Target:{' '}
-                <Text style={styles.metaVal}>
-                  {pairing.mode === 'online' ? `ID ${pairing.code}` : `${pairing.host}:${pairing.port}`}
-                </Text>
+        {controlAllowed && (
+          <View style={styles.controlBanner}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.controlBannerTitle}>● REMOTE CTRL ACTIVE</Text>
+              <Text style={styles.controlBannerSub}>
+                {controlHelperName || 'Helper'} can touch &amp; type
               </Text>
             </View>
-          )}
-        </View>
+            <Pressable
+              style={styles.revokeBtn}
+              onPress={() => void ScreenMirror.setRemoteControlAllowed(false, 'Revoked on phone')}
+            >
+              <Text style={styles.revokeBtnText}>STOP</Text>
+            </Pressable>
+          </View>
+        )}
 
-        {/* Audio Output Routing */}
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>AUDIO OUTPUT</Text>
-          <View style={styles.presetRow}>
-            {AUDIO_MODES.map((m) => {
-              const active = audioMode === m.key;
-              return (
-                <Pressable
-                  key={m.key}
-                  style={[styles.presetBtn, active && styles.presetBtnActive]}
-                  onPress={() => void handleAudioModeChange(m.key)}
-                >
-                  <Text style={[styles.presetText, active && styles.presetTextActive]}>{m.label}</Text>
-                  <Text style={styles.presetSub}>{m.desc}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Stream Quality */}
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>STREAM QUALITY</Text>
-          <View style={styles.presetRow}>
-            {(Object.keys(PRESETS) as QualityPreset[]).map((key) => {
-              const active = preset === key;
-              return (
-                <Pressable
-                  key={key}
-                  style={[styles.presetBtn, active && styles.presetBtnActive]}
-                  onPress={() => void handlePresetChange(key)}
-                >
-                  <Text style={[styles.presetText, active && styles.presetTextActive]}>
-                    {PRESETS[key].label}
-                  </Text>
-                  <Text style={styles.presetSub}>
-                    {PRESETS[key].maxWidth}p • {PRESETS[key].fps}fps
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        {status === 'mirroring' || status === 'paused' ? (
-          <View style={styles.actionStack}>
-            <Pressable style={styles.secondaryBtn} onPress={handlePauseToggle}>
-              <Text style={styles.secondaryBtnText}>
-                {status === 'paused' ? 'Resume Sharing' : 'Pause Sharing'}
-              </Text>
-            </Pressable>
-            <Pressable style={styles.dangerBtn} onPress={handleStop}>
-              <Text style={styles.btnText}>Stop Sharing</Text>
-            </Pressable>
-          </View>
-        ) : appMode === 'online' ? (
-          <View style={styles.card}>
-            <Text style={styles.cardLabel}>CONNECT OVER INTERNET</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Relay URL (e.g. wss://your-relay.onrender.com)"
-              placeholderTextColor="#64748b"
-              autoCapitalize="none"
-              value={relayUrl}
-              onChangeText={setRelayUrl}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="9-digit Session ID"
-              placeholderTextColor="#64748b"
-              keyboardType="number-pad"
-              value={sessionCode}
-              onChangeText={setSessionCode}
-            />
-            <TextInput
-              style={styles.input}
-              placeholder="6-digit PIN"
-              placeholderTextColor="#64748b"
-              keyboardType="number-pad"
-              secureTextEntry
-              value={sessionPin}
-              onChangeText={setSessionPin}
-            />
-            <Pressable style={styles.primaryBtn} onPress={handleOnlineConnect}>
-              <Text style={styles.btnText}>Allow & Share Online</Text>
-            </Pressable>
-            <Pressable style={styles.secondaryBtn} onPress={openScanner}>
-              <Text style={styles.secondaryBtnText}>Scan Online QR Code</Text>
-            </Pressable>
-          </View>
+        {appMode === 'pc' ? (
+          <LaptopViewer relayUrl={relayUrl} onChangeRelayUrl={setRelayUrl} />
         ) : (
-          <View style={styles.actionStack}>
-            <Pressable style={styles.primaryBtn} onPress={openScanner}>
-              <Text style={styles.btnText}>Scan QR Code on Laptop</Text>
-            </Pressable>
-
-            {pairing && (
-              <Pressable style={styles.secondaryBtn} onPress={() => void triggerAllowAndMirror(pairing)}>
-                <Text style={styles.secondaryBtnText}>Allow & Mirror Again</Text>
-              </Pressable>
-            )}
-
-            <Pressable style={styles.ghostBtn} onPress={() => setShowManual((v) => !v)}>
-              <Text style={styles.ghostBtnText}>
-                {showManual ? 'Hide Manual Connect' : 'Enter Local IP & Token Manually'}
-              </Text>
-            </Pressable>
-
-            {showManual && (
-              <View style={styles.card}>
-                <Text style={styles.cardLabel}>LOCAL MANUAL PAIRING</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Laptop IP (e.g. 192.168.1.25)"
-                  placeholderTextColor="#64748b"
-                  value={manualHost}
-                  onChangeText={setManualHost}
-                  autoCapitalize="none"
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Port (default 4789)"
-                  placeholderTextColor="#64748b"
-                  keyboardType="number-pad"
-                  value={manualPort}
-                  onChangeText={setManualPort}
-                />
-                <TextInput
-                  style={styles.input}
-                  placeholder="Session Token"
-                  placeholderTextColor="#64748b"
-                  autoCapitalize="none"
-                  value={manualToken}
-                  onChangeText={setManualToken}
-                />
-                <Pressable style={styles.primaryBtn} onPress={handleLocalManualConnect}>
-                  <Text style={styles.btnText}>Connect & Request Permission</Text>
+          <>
+            {/* Compact Status + Accessibility Row */}
+            <View style={styles.card}>
+              <View style={styles.cardHeaderRow}>
+                <Text style={styles.cardLabel}>STATUS</Text>
+                <Pressable
+                  style={[styles.a11yChip, accessibilityEnabled && styles.a11yChipOn]}
+                  onPress={() => void ScreenMirror.openAccessibilitySettings()}
+                >
+                  <View
+                    style={[
+                      styles.ledSmall,
+                      { backgroundColor: accessibilityEnabled ? '#38c98a' : '#e6a832' },
+                    ]}
+                  />
+                  <Text style={styles.a11yChipText}>
+                    {accessibilityEnabled ? '⚙ CTRL ON' : '⚙ ENABLE CTRL'}
+                  </Text>
                 </Pressable>
               </View>
+              <View style={styles.statusRow}>
+                {status === 'requesting' && (
+                  <ActivityIndicator color="#e6a832" size="small" style={{ marginRight: 8 }} />
+                )}
+                <Text style={styles.statusMessage}>{statusMsg}</Text>
+              </View>
+              {!accessibilityEnabled && (
+                <Text style={styles.tinyHint}>
+                  Android 13+: App Info → ⋮ → Allow restricted settings → Accessibility ON
+                </Text>
+              )}
+              {pairing && (
+                <Text style={styles.metaText}>
+                  TARGET:{' '}
+                  <Text style={styles.metaVal}>
+                    {pairing.mode === 'online' ? `ID ${pairing.code}` : `${pairing.host}:${pairing.port}`}
+                  </Text>
+                </Text>
+              )}
+            </View>
+
+            {/* Compact Dual Row: Audio + Quality */}
+            <View style={styles.compactGrid}>
+              <View style={[styles.card, { flex: 1 }]}>
+                <Text style={styles.cardLabel}>🔊 AUDIO</Text>
+                <View style={styles.pillRow}>
+                  {AUDIO_MODES.map((m) => {
+                    const active = audioMode === m.key;
+                    return (
+                      <Pressable
+                        key={m.key}
+                        style={[styles.miniPill, active && styles.miniPillActive]}
+                        onPress={() => void handleAudioModeChange(m.key)}
+                      >
+                        <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                          {m.icon}
+                        </Text>
+                        <Text style={[styles.miniPillSub, active && styles.miniPillTextActive]}>
+                          {m.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={[styles.card, { flex: 1 }]}>
+                <Text style={styles.cardLabel}>⚡ QUALITY</Text>
+                <View style={styles.pillRow}>
+                  {(Object.keys(PRESETS) as QualityPreset[]).map((key) => {
+                    const active = preset === key;
+                    return (
+                      <Pressable
+                        key={key}
+                        style={[styles.miniPill, active && styles.miniPillActive]}
+                        onPress={() => void handlePresetChange(key)}
+                      >
+                        <Text style={[styles.miniPillText, active && styles.miniPillTextActive]}>
+                          {PRESETS[key].label}
+                        </Text>
+                        <Text style={[styles.miniPillSub, active && styles.miniPillTextActive]}>
+                          {PRESETS[key].maxWidth}p
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+
+            {status === 'mirroring' || status === 'paused' ? (
+              <View style={styles.btnRow}>
+                <Pressable style={[styles.secondaryBtn, { flex: 1 }]} onPress={handlePauseToggle}>
+                  <Text style={styles.secondaryBtnText}>
+                    {status === 'paused' ? '▶ RESUME' : '⏸ PAUSE'}
+                  </Text>
+                </Pressable>
+                <Pressable style={[styles.dangerBtn, { flex: 1 }]} onPress={handleStop}>
+                  <Text style={styles.btnTextLight}>■ STOP</Text>
+                </Pressable>
+              </View>
+            ) : appMode === 'online' ? (
+              <View style={styles.card}>
+                <Text style={styles.cardLabel}>🌐 RELAY CONNECT</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="wss://biomechasoft-relay.onrender.com"
+                  placeholderTextColor="#697386"
+                  autoCapitalize="none"
+                  value={relayUrl}
+                  onChangeText={setRelayUrl}
+                />
+                <View style={styles.inputRow}>
+                  <TextInput
+                    style={[styles.input, { flex: 1.4 }]}
+                    placeholder="9-digit ID"
+                    placeholderTextColor="#697386"
+                    keyboardType="number-pad"
+                    value={sessionCode}
+                    onChangeText={setSessionCode}
+                  />
+                  <TextInput
+                    style={[styles.input, { flex: 1 }]}
+                    placeholder="PIN"
+                    placeholderTextColor="#697386"
+                    keyboardType="number-pad"
+                    secureTextEntry
+                    value={sessionPin}
+                    onChangeText={setSessionPin}
+                  />
+                </View>
+                <View style={styles.btnRow}>
+                  <Pressable style={[styles.primaryBtn, { flex: 1 }]} onPress={handleOnlineConnect}>
+                    <Text style={styles.btnTextDark}>▶ CONNECT</Text>
+                  </Pressable>
+                  <Pressable style={[styles.secondaryBtn, { flex: 0.7 }]} onPress={openScanner}>
+                    <Text style={styles.secondaryBtnText}>⊞ QR</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.actionStack}>
+                <Pressable style={styles.primaryBtn} onPress={openScanner}>
+                  <Text style={styles.btnTextDark}>⊞ SCAN LAPTOP QR</Text>
+                </Pressable>
+
+                <View style={styles.btnRow}>
+                  {pairing && (
+                    <Pressable
+                      style={[styles.secondaryBtn, { flex: 1 }]}
+                      onPress={() => void triggerAllowAndMirror(pairing)}
+                    >
+                      <Text style={styles.secondaryBtnText}>↻ RECONNECT</Text>
+                    </Pressable>
+                  )}
+                  <Pressable
+                    style={[styles.secondaryBtn, { flex: 1 }]}
+                    onPress={() => setShowManual((v) => !v)}
+                  >
+                    <Text style={styles.secondaryBtnText}>
+                      {showManual ? '▲ HIDE IP' : '⌨ MANUAL IP'}
+                    </Text>
+                  </Pressable>
+                </View>
+
+                {showManual && (
+                  <View style={styles.card}>
+                    <Text style={styles.cardLabel}>LOCAL IP PAIRING</Text>
+                    <View style={styles.inputRow}>
+                      <TextInput
+                        style={[styles.input, { flex: 1.6 }]}
+                        placeholder="192.168.x.x"
+                        placeholderTextColor="#697386"
+                        value={manualHost}
+                        onChangeText={setManualHost}
+                        autoCapitalize="none"
+                      />
+                      <TextInput
+                        style={[styles.input, { flex: 0.7 }]}
+                        placeholder="4789"
+                        placeholderTextColor="#697386"
+                        keyboardType="number-pad"
+                        value={manualPort}
+                        onChangeText={setManualPort}
+                      />
+                    </View>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Session Token"
+                      placeholderTextColor="#697386"
+                      autoCapitalize="none"
+                      value={manualToken}
+                      onChangeText={setManualToken}
+                    />
+                    <Pressable style={styles.primaryBtn} onPress={handleLocalManualConnect}>
+                      <Text style={styles.btnTextDark}>▶ CONNECT</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
             )}
-          </View>
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -664,170 +672,215 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#070a12' },
-  container: { padding: 18, gap: 14 },
+  root: { flex: 1, backgroundColor: '#121418' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#1f232c',
+    borderBottomWidth: 2,
+    borderBottomColor: '#090a0d',
   },
-  title: { color: '#f1f5f9', fontSize: 22, fontWeight: '700' },
-  subtitle: { color: '#94a3b8', fontSize: 12, marginTop: 2 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  brandBadge: {
+    width: 30,
+    height: 30,
+    borderRadius: 5,
+    backgroundColor: '#e6a832',
+    borderWidth: 1,
+    borderColor: '#f6cf73',
+    borderBottomWidth: 2,
+    borderBottomColor: '#8f6514',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandBadgeText: { color: '#191408', fontSize: 12, fontWeight: '900', fontFamily: 'monospace' },
+  title: { color: '#f3e4b8', fontSize: 14, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 1.4 },
+  subtitle: { color: '#8f99ab', fontSize: 9.5, fontFamily: 'monospace', letterSpacing: 0.6 },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#121a2d',
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 4,
+    backgroundColor: '#14171d',
     borderWidth: 1,
-    borderColor: '#253047',
+    borderColor: '#323947',
   },
-  dot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { color: '#e2e8f0', fontSize: 12, fontWeight: '600' },
+  led: { width: 7, height: 7, borderRadius: 4 },
+  ledSmall: { width: 6, height: 6, borderRadius: 3 },
+  statusText: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
+  container: { padding: 11, gap: 9 },
   modeTabs: {
     flexDirection: 'row',
-    backgroundColor: '#121a2d',
-    borderRadius: 12,
-    padding: 4,
+    backgroundColor: '#14171d',
+    borderRadius: 6,
+    padding: 3,
     borderWidth: 1,
-    borderColor: '#253047',
-    gap: 4,
+    borderColor: '#323947',
+    gap: 3,
   },
   modeTab: {
     flex: 1,
-    paddingVertical: 10,
-    borderRadius: 9,
+    paddingVertical: 8,
+    borderRadius: 4,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
-  modeTabActive: { backgroundColor: '#2563eb' },
-  modeTabText: { color: '#94a3b8', fontSize: 13.5, fontWeight: '600' },
-  modeTabTextActive: { color: '#fff' },
+  modeTabActive: {
+    backgroundColor: '#e6a832',
+    borderColor: '#f6cf73',
+  },
+  modeTabText: { color: '#929cae', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
+  modeTabTextActive: { color: '#191408' },
   card: {
-    backgroundColor: '#121a2d',
-    borderRadius: 14,
+    backgroundColor: '#21252f',
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: '#253047',
-    padding: 14,
-    gap: 10,
+    borderColor: '#323947',
+    borderBottomWidth: 2,
+    borderBottomColor: '#090a0d',
+    padding: 10,
+    gap: 7,
   },
-  cardLabel: { color: '#94a3b8', fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  statusRow: { flexDirection: 'row', alignItems: 'center' },
-  statusMessage: { color: '#e2e8f0', fontSize: 14, lineHeight: 20, flex: 1 },
-  pairingMeta: { borderTopWidth: 1, borderTopColor: '#253047', paddingTop: 8, gap: 4 },
-  metaText: { color: '#94a3b8', fontSize: 12.5 },
-  metaVal: { color: '#93c5fd', fontWeight: '600' },
-  presetRow: { flexDirection: 'row', gap: 8 },
-  presetBtn: {
-    flex: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 6,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: '#253047',
-    backgroundColor: '#0b1120',
-    alignItems: 'center',
-  },
-  presetBtnActive: { borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.16)' },
-  presetText: { color: '#cbd5e1', fontSize: 12, fontWeight: '600' },
-  presetTextActive: { color: '#bfdbfe' },
-  presetSub: { color: '#64748b', fontSize: 10.5, marginTop: 3 },
-  actionStack: { gap: 10 },
-  primaryBtn: { backgroundColor: '#2563eb', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  secondaryBtn: {
-    backgroundColor: '#1a243b',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#334155',
-    paddingVertical: 13,
-    alignItems: 'center',
-  },
-  dangerBtn: { backgroundColor: '#dc2626', borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
-  ghostBtn: { paddingVertical: 8, alignItems: 'center' },
-  btnText: { color: '#ffffff', fontSize: 14.5, fontWeight: '700' },
-  secondaryBtnText: { color: '#e2e8f0', fontSize: 14, fontWeight: '600' },
-  ghostBtnText: { color: '#93c5fd', fontSize: 13, fontWeight: '600' },
-  input: {
-    backgroundColor: '#070a12',
-    borderColor: '#253047',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    color: '#f1f5f9',
-    fontSize: 13.5,
-  },
-  scannerRoot: { flex: 1, backgroundColor: '#000' },
-  scannerOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  scannerTitle: { color: '#fff', fontSize: 20, fontWeight: '700', marginBottom: 24 },
-  scannerFrame: {
-    width: 240,
-    height: 240,
-    borderRadius: 20,
-    borderWidth: 3,
-    borderColor: '#3b82f6',
-  },
-  scannerHint: {
-    color: '#e2e8f0',
-    fontSize: 13.5,
-    textAlign: 'center',
-    marginTop: 22,
-    maxWidth: 280,
-    lineHeight: 19,
-  },
-  cancelScanBtn: {
-    marginTop: 28,
-    paddingHorizontal: 28,
-    paddingVertical: 12,
-    borderRadius: 999,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
-    borderWidth: 1,
-    borderColor: '#475569',
-  },
-  cancelScanText: { color: '#fff', fontWeight: '600', fontSize: 14 },
-  controlBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: '#3f1515',
-    borderWidth: 1,
-    borderColor: '#ef4444',
-    borderRadius: 12,
-    padding: 12,
-  },
-  controlBannerTitle: { color: '#fecaca', fontSize: 12.5, fontWeight: '800', letterSpacing: 0.6 },
-  controlBannerSub: { color: '#fca5a5', fontSize: 11.5, marginTop: 2 },
-  revokeBtn: {
-    backgroundColor: '#dc2626',
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 9,
-  },
-  revokeBtnText: { color: '#fff', fontSize: 12.5, fontWeight: '700' },
   cardHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  a11yPill: {
+  cardLabel: { color: '#e6a832', fontSize: 10, fontWeight: '800', letterSpacing: 1, fontFamily: 'monospace' },
+  a11yChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: '#0b1120',
+    borderRadius: 4,
+    backgroundColor: '#14171d',
     borderWidth: 1,
-    borderColor: '#253047',
+    borderColor: '#e6a832',
   },
-  a11yPillText: { color: '#e2e8f0', fontSize: 11, fontWeight: '600' },
-  a11yDesc: { color: '#94a3b8', fontSize: 12, lineHeight: 17 },
+  a11yChipOn: { borderColor: '#38c98a' },
+  a11yChipText: { color: '#e8ecf2', fontSize: 9.5, fontWeight: '800', fontFamily: 'monospace' },
+  statusRow: { flexDirection: 'row', alignItems: 'center' },
+  statusMessage: { color: '#e8ecf2', fontSize: 12, lineHeight: 17, flex: 1, fontFamily: 'monospace' },
+  tinyHint: { color: '#929cae', fontSize: 10, lineHeight: 14 },
+  metaText: { color: '#929cae', fontSize: 10.5, fontFamily: 'monospace' },
+  metaVal: { color: '#8ec1ff', fontWeight: '700' },
+  compactGrid: { flexDirection: 'row', gap: 8 },
+  pillRow: { flexDirection: 'row', gap: 4 },
+  miniPill: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#323947',
+    backgroundColor: '#14171d',
+    alignItems: 'center',
+    gap: 1,
+  },
+  miniPillActive: { borderColor: '#e6a832', backgroundColor: '#2e2615' },
+  miniPillText: { color: '#e8ecf2', fontSize: 10.5, fontWeight: '800', fontFamily: 'monospace' },
+  miniPillSub: { color: '#8f99ab', fontSize: 8.5, fontFamily: 'monospace' },
+  miniPillTextActive: { color: '#f6cf73' },
+  actionStack: { gap: 8 },
+  btnRow: { flexDirection: 'row', gap: 7 },
+  inputRow: { flexDirection: 'row', gap: 6 },
+  primaryBtn: {
+    backgroundColor: '#e6a832',
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#f6cf73',
+    borderBottomWidth: 2,
+    borderBottomColor: '#8f6514',
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  secondaryBtn: {
+    backgroundColor: '#2c3240',
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#454f62',
+    borderBottomWidth: 2,
+    borderBottomColor: '#090a0d',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  dangerBtn: {
+    backgroundColor: '#d9534f',
+    borderRadius: 5,
+    borderWidth: 1,
+    borderColor: '#ea7875',
+    borderBottomWidth: 2,
+    borderBottomColor: '#7a2220',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  btnTextDark: { color: '#191408', fontSize: 12.5, fontWeight: '900', fontFamily: 'monospace', letterSpacing: 0.6 },
+  btnTextLight: { color: '#ffffff', fontSize: 12.5, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 0.6 },
+  secondaryBtnText: { color: '#e8ecf2', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
+  input: {
+    backgroundColor: '#14171d',
+    borderColor: '#454f62',
+    borderWidth: 1,
+    borderRadius: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 8,
+    color: '#e8ecf2',
+    fontSize: 12,
+    fontFamily: 'monospace',
+  },
+  controlBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#3d1616',
+    borderWidth: 1,
+    borderColor: '#d9534f',
+    borderRadius: 6,
+    padding: 9,
+  },
+  controlBannerTitle: { color: '#fecaca', fontSize: 11.5, fontWeight: '800', fontFamily: 'monospace' },
+  controlBannerSub: { color: '#fca5a5', fontSize: 10.5, fontFamily: 'monospace', marginTop: 1 },
+  revokeBtn: {
+    backgroundColor: '#d9534f',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: '#ff9c99',
+  },
+  revokeBtnText: { color: '#fff', fontSize: 11, fontWeight: '900', fontFamily: 'monospace' },
+  scannerRoot: { flex: 1, backgroundColor: '#000' },
+  scannerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(18,20,24,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  scannerTitle: { color: '#e6a832', fontSize: 16, fontWeight: '800', fontFamily: 'monospace', marginBottom: 20, letterSpacing: 1 },
+  scannerFrame: {
+    width: 220,
+    height: 220,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: '#e6a832',
+  },
+  scannerHint: { color: '#e8ecf2', fontSize: 12, fontFamily: 'monospace', textAlign: 'center', marginTop: 18 },
+  cancelScanBtn: {
+    marginTop: 22,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 5,
+    backgroundColor: '#21252f',
+    borderWidth: 1,
+    borderColor: '#454f62',
+  },
+  cancelScanText: { color: '#e8ecf2', fontWeight: '800', fontFamily: 'monospace', fontSize: 12 },
 });

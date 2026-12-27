@@ -16,4 +16,5 @@
 - 2026-12-26 20:31 IST | completed | Fix Local Wi-Fi control forwarding in server.js, add Android Back/Home/Recents nav buttons, reinstall MSI (84ce669)
 - 2026-12-26 20:33 IST | completed | Build #1 Biomechasoft Control APK errored on Kotlin return type (builds/9b8dcbcc-3a30-439e-a3a7-ffdf130ddd41)
 - 2026-12-26 20:54 IST | completed | Fix ScreenMirrorModule.kt:193 & build Biomechasoft Control APK (builds/5ec125f2-7e08-4f7f-80ef-2c517e95d694, 85.37 MB)
+- 2026-12-27 07:04 IST | ongoing | Add Control Laptop (PC) viewer mode & compact classy retro UI to mobile-app-control, rebuild APK on EAS
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

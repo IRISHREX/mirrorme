@@ -53,3 +53,7 @@
 ### 2026-12-26 20:33–21:14 IST — Project Docs & Biomechasoft Control APK Download
 - Created `AGENT.md` (rules, code map, Mermaid DFD, Git/Render/Expo info, protocols, commands), `MEMORY.md` (rolling 500-line log), and `TASK.md` (one-liner task tracker with date/time and state).
 - Fixed `ScreenMirrorModule.kt:193` (`return@AsyncFunction` type mismatch in `openAccessibilitySettings`, commit `ddc7dc7`), rebuilt on EAS (`5ec125f2-7e08-4f7f-80ef-2c517e95d694`, `FINISHED`), and downloaded `biomechasoft-control.apk` (`85.37 MB`) to `Biomechasoft-Installers\biomechasoft-control.apk`.
+
+### 2026-12-27 07:01–07:04 IST — Phone Control Laptop Mode & Compact Retro UI
+- Added `mobile-app-control/components/LaptopViewer.tsx` (connects to relay as `role=viewer`, renders live JPEG frames with `fadeDuration={0}`, exact `contain` touch-to-normalized coordinate mapping, two-step consent `CTRL / REL`, left/right click toggle, long-press right-click, scroll buttons, and compact keyboard drawer with `ESC/TAB/WIN/BKSP/ENTER` + typing input).
+- Redesigned `mobile-app-control/App.tsx` in a compact dark slate-and-amber retro workstation theme matching the Desktop GUI, with icon tabs (`LAN` / `RELAY` / `PC`), compact Audio & Quality rows, and inline Accessibility status chip. Verified with `npx tsc --noEmit` (0 errors).
