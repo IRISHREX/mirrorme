@@ -19,4 +19,5 @@
 - 2026-12-27 07:04 IST | completed | Add Control Laptop (PC) viewer mode & compact classy retro UI to mobile-app-control (builds/f2cf7595-3e44-4279-ad40-c20b17f5f08c, 85.39 MB)
 - 2026-12-27 07:19 IST | completed | Redesign Desktop GUI v1.1.0 compact with icons & slide-over drawer, uninstall 1.0.0, install 1.1.0, update docs & push binaries
 - 2026-12-27 09:32 IST | completed | Release v1.2.0: MSI built/installed/smoke-tested (92.95 MB), Control APK downloaded (87.81 MB, EAS b6fde466), docs updated
+- 2026-12-28 09:39 IST | completed | Release v1.3.0: Host/Controller UI, persistent tokens, ask-once trust pairing, phone-to-phone Wi-Fi control, safe margins (MSI 92.95 MB + APK 87.85 MB)
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

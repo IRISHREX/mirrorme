@@ -1,4 +1,4 @@
-# Biomechasoft (v1.2.0)
+# Biomechasoft (v1.3.0)
 
 **Biomechasoft** is a compact, retro-styled screen sharing, audio streaming, and consent-based remote control suite for **Windows** and **Android** — plus zero-install desktop browser screen sharing (`/share`).
 
@@ -10,8 +10,8 @@
 
 | Component | Version | File | Purpose |
 | --- | --- | --- | --- |
-| **Windows Desktop GUI** | `v1.2.0` | `Biomechasoft-Setup-1.2.0.msi` (92.95 MB, attach via [GitHub Releases](https://github.com/IRISHREX/mirrorme/releases/new)) | Compact retro drawer GUI, vector SVG icons, 4-device grid, landscape auto-crop, Saved Peers/Ping, LAN Host PC share QR, consent remote control (Windows & Android), walkie-talkie mic, Quick Manual (`i`), loopback AI Connector API |
-| **Android Control + PC Viewer** | `v1.2.0` | `biomechasoft-control-v1.2.0.apk` (87.81 MB, [EAS build](https://expo.dev/accounts/irishh/projects/biomechasoft-control/builds/b6fde466-3222-4bc1-8ca5-7ad101ee9ea4)) | Share phone screen + consent-based `AccessibilityService` control **AND** **`PC` tab** with fullscreen landscape mode, taller portrait viewport, LAN/Relay toggle, `AsyncStorage` saved sessions, and `Ionicons` vector icons |
+| **Windows Desktop GUI** | `v1.3.0` | `Biomechasoft-Setup-1.3.0.msi` (92.95 MB, attach via [GitHub Releases](https://github.com/IRISHREX/mirrorme/releases/new)) | Simplified **Controller / Host** UI, persistent slot tokens (no `4001` on restart), ask-once **Trusted Devices** with Host-only Revoke, 4-device grid, landscape auto-crop, walkie-talkie mic, Quick Manual (`i`), loopback AI Connector API |
+| **Android Control + PC/Phone Viewer** | `v1.3.0` | `biomechasoft-control-v1.3.0.apk` (87.85 MB, [EAS build](https://expo.dev/accounts/irishh/projects/biomechasoft-control/builds/c061d02e-14ca-4b47-842d-d11916971fff)) | Simplified **HOST (Share) / CONTROLLER** UI, Android top/bottom safe margins, embedded Wi-Fi Host WebSocket server (port `4790`) + offline QR for **Phone → Phone** control, ask-once **Trusted Controllers** with Revoke, fullscreen landscape mode, `Ionicons` vector icons |
 | **Android View-Only** | `v1.0.0` | [`releases/biomechasoft.apk`](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/biomechasoft.apk) | View-only phone screen & audio sharing (no `AccessibilityService`) |
 
 > Both Android APKs use different package names (`com.biomechasoft.app` and `com.biomechasoft.control`), so they can be installed side-by-side.

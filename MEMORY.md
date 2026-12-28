@@ -84,3 +84,11 @@
 - Smoke-tested installed `Biomechasoft.exe` on port `4789`: `/api/session` (`maxDevices=4`), `/api/share-session` (`hasQr=True`), `/api/ai/status` (`ok=True, slots=4`), `/` (`hasV120=True, hasShareLanHostFields=True`).
 - EAS build `b6fde466-3222-4bc1-8ca5-7ad101ee9ea4` (`v1.2.0`) finished (`455s`); downloaded `biomechasoft-control-v1.2.0.apk` (`87.81 MB`) to `Biomechasoft-Installers\biomechasoft-control-v1.2.0.apk`.
 - Updated `README.md`, `TASK.md`, and `MEMORY.md` (kept well under 500 lines) and synced docs to `Biomechasoft-Installers\`.
+
+### 2026-12-27–28 — v1.3.0 Host/Controller UI, Persistent Tokens, Trust Pairing, Phone-to-Phone Control & Safe Margins
+- Persisted desktop `slotTokens` in `userData/biomechasoft-peers.json` (fixes `4001 Invalid token` across restarts) + added `trustedControllers` / `trustedHosts` IPC (`trust:get`, `grantController`, `revokeController`, `removeController`, `saveHost`).
+- Simplified Desktop GUI (`v1.3.0`) with **CONTROLLER / HOST** role switch and **TRUSTED DEVICES** card with Host-only **Revoke**.
+- Added Android `TrustStore.kt` (`SharedPreferences`) + embedded `org.java-websocket:Java-WebSocket:1.5.7` Wi-Fi Host server (port `4790`) + offline `QrBox.tsx` for **Phone → Phone** direct Wi-Fi control.
+- Simplified Android `App.tsx` (`v1.3.0`) with **HOST (SHARE) / CONTROLLER** switch, **WI-FI (LAN) / ONLINE (QR)** modes, **Back/Home/Recents** buttons for Phone Hosts, and Android top/bottom screen safe margins.
+- Pushed `v1.3.0` source as `8b95fd2`; built/installed/smoke-tested `Biomechasoft-Setup-1.3.0.msi` (`92.95 MB`, `hasV130=True, hasRoleSwitch=True, hasTrustedDevices=True`); EAS build `c061d02e-14ca-4b47-842d-d11916971fff` finished (`471s`) and downloaded `biomechasoft-control-v1.3.0.apk` (`87.85 MB`).
+- Verified live AI Connector control on slot 1 (`Android 34`): navigated Home → Phone app → searched `wife` and paused before dialing because 2 matching contacts were found.
