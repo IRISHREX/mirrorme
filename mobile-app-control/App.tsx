@@ -553,21 +553,21 @@ export default function App() {
       </View>
 
       <ScrollView contentContainerStyle={styles.container}>
-        {/* Simple 2-Role Switch: HOST (Share) / CONTROLLER (Connect) */}
+        {/* Simple 2-Role Switch: SHARE THIS DEVICE / CONNECT TO DEVICE */}
         <View style={styles.modeTabs}>
           <Pressable
             style={[styles.modeTab, role === 'host' && styles.modeTabActive]}
             onPress={() => setRole('host')}
           >
-            <Ionicons name="radio-outline" size={15} color={role === 'host' ? '#191408' : '#929cae'} />
-            <Text style={[styles.modeTabText, role === 'host' && styles.modeTabTextActive]}>HOST (SHARE)</Text>
+            <Ionicons name="radio-outline" size={14} color={role === 'host' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, role === 'host' && styles.modeTabTextActive]}>SHARE THIS DEVICE</Text>
           </Pressable>
           <Pressable
             style={[styles.modeTab, role === 'controller' && styles.modeTabActive]}
             onPress={() => setRole('controller')}
           >
-            <Ionicons name="game-controller-outline" size={15} color={role === 'controller' ? '#191408' : '#929cae'} />
-            <Text style={[styles.modeTabText, role === 'controller' && styles.modeTabTextActive]}>CONTROLLER</Text>
+            <Ionicons name="game-controller-outline" size={14} color={role === 'controller' ? '#191408' : '#929cae'} />
+            <Text style={[styles.modeTabText, role === 'controller' && styles.modeTabTextActive]}>CONNECT TO DEVICE</Text>
           </Pressable>
         </View>
 

@@ -92,3 +92,10 @@
 - Simplified Android `App.tsx` (`v1.3.0`) with **HOST (SHARE) / CONTROLLER** switch, **WI-FI (LAN) / ONLINE (QR)** modes, **Back/Home/Recents** buttons for Phone Hosts, and Android top/bottom screen safe margins.
 - Pushed `v1.3.0` source as `8b95fd2`; built/installed/smoke-tested `Biomechasoft-Setup-1.3.0.msi` (`92.95 MB`, `hasV130=True, hasRoleSwitch=True, hasTrustedDevices=True`); EAS build `c061d02e-14ca-4b47-842d-d11916971fff` finished (`471s`) and downloaded `biomechasoft-control-v1.3.0.apk` (`87.85 MB`).
 - Verified live AI Connector control on slot 1 (`Android 34`): navigated Home → Phone app → searched `wife` and paused before dialing because 2 matching contacts were found.
+
+### 2026-12-30 — AI Connector & GUI Enhancements
+- Added atomic `tap-and-grab` endpoint (`/api/ai/tap-and-grab`) and CLI command (`node ai-connector.js tap-and-grab <slot> <x> <y>`) to perform tap actions and instantly retrieve the updated screen frame in a single round-trip.
+- Fixed touch/swipe/drag responder handlers in `mobile-app-control/components/LaptopViewer.tsx` (removed `< 0.03` distance drop check) and updated mobile role/device labels (`SHARE THIS DEVICE`, `CONNECT TO DEVICE`, `SAVED DEVICES`).
+- Fixed 3 renderer runtime bugs in `laptop-gui/public/app.js` before packaging (`drawClickFeedback` undefined `slot`, invalid `slot.phoneSocket`/`slot.controlAllowed` check in `mousedown`, and `setImmediate` + shared global `bufferQueue` replaced with per-slot latest-frame-only decode).
+- Verified `node -c` on all JS files and `npx tsc --noEmit` in `mobile-app-control/` (0 errors).
+- Built `laptop-gui/dist/Biomechasoft-Setup-1.3.0.msi`, uninstalled old `1.3.0.0` & `1.0.0.0` MSIs (`exit 0`), silently installed new MSI (`exit 0`), and smoke-tested `http://127.0.0.1:4789` (`maxDevices=4, slots=4, aiOk=True, aiSlots=4, tapAndGrabStatus=409, hasV130=True`).

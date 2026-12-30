@@ -482,6 +482,46 @@ function createMirrorServer(options = {}) {
     res.status(400).json({ error: `Unknown action: ${action}` });
   });
 
+  // Fast Atomic Tap-and-Grab (tap + wait + return frame in single request)
+  app.post('/api/ai/tap-and-grab', async (req, res) => {
+    const body = req.body || {};
+    const slot = getSlot(body.slot || 1);
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+    const x = clamp01(body.x ?? 0.5);
+    const y = clamp01(body.y ?? 0.5);
+    const waitMs = Number(body.waitMs) || 180;
+
+    const sendPhone = (obj) => slot.phoneSocket.send(JSON.stringify(obj));
+    sendPhone({ type: 'input', evt: { t: 'down', b: 'left', x, y } });
+    setTimeout(() => {
+      if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN && slot.controlAllowed) {
+        sendPhone({ type: 'input', evt: { t: 'up', b: 'left', x, y } });
+      }
+    }, 50);
+
+    // Wait for frame update
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    res.json({
+      ok: true,
+      action: 'tap-and-grab',
+      x,
+      y,
+      slot: slot.id,
+      hasFrame: Boolean(slot.lastFrameBuffer),
+      frameBase64: slot.lastFrameBuffer ? slot.lastFrameBuffer.toString('base64') : null,
+      frameAt: slot.lastFrameAt,
+    });
+  });
+
   const server = http.createServer(app);
   // Disable perMessageDeflate for binary JPEG frames: huge CPU & latency win in HD mode
   const wss = new WebSocketServer({

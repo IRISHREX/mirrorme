@@ -449,40 +449,26 @@ export default function LaptopViewer({
       if (!ctrlGranted) return;
       const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
       touchStartRef.current = { x: pos.x, y: pos.y, t: Date.now() };
+      const btn = rightClickMode ? 'right' : 'left';
       sendInput({ t: 'move', x: pos.x, y: pos.y });
-      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = setTimeout(() => {
-        longPressTimerRef.current = null;
-        if (touchStartRef.current) {
-          sendInput({ t: 'down', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
-          sendInput({ t: 'up', b: 'right', x: touchStartRef.current.x, y: touchStartRef.current.y });
-          touchStartRef.current = null;
-        }
-      }, 500);
+      sendInput({ t: 'down', b: btn, x: pos.x, y: pos.y });
     },
     onResponderMove: (e: any) => {
       if (!ctrlGranted) return;
       const now = Date.now();
-      if (now - lastMoveSentRef.current < 35) return;
+      if (now - lastMoveSentRef.current < 25) return;
       lastMoveSentRef.current = now;
       const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
-      if (touchStartRef.current && Math.hypot(pos.x - touchStartRef.current.x, pos.y - touchStartRef.current.y) > 0.025) {
-        if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
-      }
       sendInput({ t: 'move', x: pos.x, y: pos.y });
     },
     onResponderRelease: (e: any) => {
       if (!ctrlGranted) return;
-      if (longPressTimerRef.current) { clearTimeout(longPressTimerRef.current); longPressTimerRef.current = null; }
       const start = touchStartRef.current;
       touchStartRef.current = null;
       if (!start) return;
       const pos = mapPoint(e.nativeEvent.locationX, e.nativeEvent.locationY, boxW, boxH);
-      if (Math.hypot(pos.x - start.x, pos.y - start.y) < 0.03) {
-        const btn = rightClickMode ? 'right' : 'left';
-        sendInput({ t: 'down', b: btn, x: pos.x, y: pos.y });
-        sendInput({ t: 'up', b: btn, x: pos.x, y: pos.y });
-      }
+      const btn = rightClickMode ? 'right' : 'left';
+      sendInput({ t: 'up', b: btn, x: pos.x, y: pos.y });
     },
   });
 
@@ -588,7 +574,7 @@ export default function LaptopViewer({
         </View>
         <TextInput
           style={styles.input}
-          placeholder="Type keys to send to laptop…"
+          placeholder="Type text to send…"
           placeholderTextColor="#697386"
           value={typeText}
           onChangeText={handleTypeChange}
@@ -613,7 +599,7 @@ export default function LaptopViewer({
           <View style={styles.cardHeader}>
             <View style={styles.rowCenter}>
               <Ionicons name="bookmark-outline" size={13} color="#e6a832" />
-              <Text style={styles.cardLabel}>SAVED LAPTOPS</Text>
+              <Text style={styles.cardLabel}>SAVED DEVICES</Text>
             </View>
             <Text style={styles.countText}>{savedPcSessions.length}</Text>
           </View>
@@ -650,7 +636,7 @@ export default function LaptopViewer({
           <View style={styles.cardHeader}>
             <View style={styles.rowCenter}>
               <View style={[styles.led, { backgroundColor: ledColor }]} />
-              <Text style={styles.cardLabel}>CONNECT TO PC</Text>
+              <Text style={styles.cardLabel}>CONNECT TO DEVICE</Text>
             </View>
             <View style={styles.subTabs}>
               <Pressable

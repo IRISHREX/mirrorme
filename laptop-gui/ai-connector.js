@@ -66,6 +66,31 @@ async function postAction(body) {
     await postAction({ slot: Number(a1) || 1, action: 'tap', x: Number(a2), y: Number(a3) });
     return;
   }
+  if (cmd === 'tap-and-grab') {
+    const slot = Number(a1) || 1;
+    const x = Number(a2) || 0.5;
+    const y = Number(a3) || 0.5;
+    const out = a4 || `slot${slot}_tapped.jpg`;
+    const res = await fetch(`${BASE}/api/ai/tap-and-grab`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot, x, y }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      console.error('Error:', json.error || res.statusText);
+      process.exit(1);
+    }
+    if (json.frameBase64) {
+      const buf = Buffer.from(json.frameBase64, 'base64');
+      fs.writeFileSync(out, buf);
+      json.saved = out;
+      json.bytes = buf.length;
+      delete json.frameBase64;
+    }
+    console.log(JSON.stringify(json, null, 2));
+    return;
+  }
   if (cmd === 'swipe') {
     await postAction({ slot: Number(a1) || 1, action: 'swipe', x1: Number(a2), y1: Number(a3), x2: Number(a4), y2: Number(a5) });
     return;

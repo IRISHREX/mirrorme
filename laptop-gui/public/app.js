@@ -162,6 +162,35 @@ const els = {
 const detectCanvas = document.createElement('canvas');
 const detectCtx = detectCanvas.getContext('2d', { willReadFrequently: true });
 
+const feedbackCanvas = document.createElement('canvas');
+const feedbackCtx = feedbackCanvas.getContext('2d');
+
+function drawClickFeedback(slot, x, y) {
+  const canvas = slot.canvas;
+  const ctx = canvas.getContext('2d');
+  if (!ctx || canvas.width <= 0 || canvas.height <= 0) return;
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+  const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+  const cx = x * scaleX;
+  const cy = y * scaleY;
+  const r = Math.min(canvas.width, canvas.height) * 0.05;
+  feedbackCanvas.width = canvas.width;
+  feedbackCanvas.height = canvas.height;
+  feedbackCtx.clearRect(0, 0, feedbackCanvas.width, feedbackCanvas.height);
+  const grad = feedbackCtx.createRadialGradient(cx, cy, 0, cx, cy, r);
+  grad.addColorStop(0, 'rgba(91, 143, 249, 0.5)');
+  grad.addColorStop(1, 'rgba(91, 143, 249, 0)');
+  feedbackCtx.fillStyle = grad;
+  feedbackCtx.beginPath();
+  feedbackCtx.arc(cx, cy, r, 0, Math.PI * 2);
+  feedbackCtx.fill();
+  ctx.drawImage(feedbackCanvas, 0, 0);
+  setTimeout(() => {
+    if (slot.lastBitmap) renderSlotBitmap(slot, slot.lastBitmap);
+  }, 120);
+}
+
 // Global UI state
 let selectedSlotId = 1;
 let layoutMode = 'auto';
@@ -475,6 +504,7 @@ const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => {
     lastBitmap: null,
     hasFrame: false,
     decodingFrame: false,
+    decodeLock: false,
     rotation: 0,
     landscapeMode: 'auto',
     fillMode: 'fit',
@@ -534,6 +564,8 @@ const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => {
     if (!slot.remoteControlGranted) return;
     ev.preventDefault();
     canvas.focus();
+    const rect = canvas.getBoundingClientRect();
+    drawClickFeedback(slot, ev.clientX - rect.left, ev.clientY - rect.top);
     const pos = mapMousePos(ev);
     const b = ev.button === 2 ? 'right' : ev.button === 1 ? 'middle' : 'left';
     if (pos) sendInputToSlot(slot, { t: 'down', b, x: pos.x, y: pos.y });
@@ -812,17 +844,23 @@ async function handleIncomingBinary(slot, blob) {
   }
 
   slot.frameCount += 1;
+  // Per-slot latest-frame-only decode (zero queue buildup / lowest latency)
+  slot.pendingFrameBuf = buf;
   if (slot.decodingFrame) return;
   slot.decodingFrame = true;
   try {
-    const bitmap = await createImageBitmap(new Blob([buf], { type: 'image/jpeg' }));
-    if (slot.lastBitmap) { try { slot.lastBitmap.close(); } catch {} }
-    slot.lastBitmap = bitmap;
-    slot.srcWidth = bitmap.width;
-    slot.srcHeight = bitmap.height;
-    if (!slot.hasFrame) showSlotMirror(slot);
-    hideSlotReconnect(slot);
-    renderSlotBitmap(slot, bitmap);
+    while (slot.pendingFrameBuf) {
+      const nextBuf = slot.pendingFrameBuf;
+      slot.pendingFrameBuf = null;
+      const bitmap = await createImageBitmap(new Blob([nextBuf], { type: 'image/jpeg' }));
+      if (slot.lastBitmap) { try { slot.lastBitmap.close(); } catch {} }
+      slot.lastBitmap = bitmap;
+      slot.srcWidth = bitmap.width;
+      slot.srcHeight = bitmap.height;
+      if (!slot.hasFrame) showSlotMirror(slot);
+      hideSlotReconnect(slot);
+      renderSlotBitmap(slot, bitmap);
+    }
   } catch {
   } finally {
     slot.decodingFrame = false;
