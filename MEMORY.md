@@ -106,3 +106,5 @@
   - Polished mobile UI in an obsidian + slate + amber theme (`#0b0e14`, `#151b26`, `#f5b301`); verified `npx tsc --noEmit` (0 errors).
 - EAS Android Control APK build (`ad0a7d76-ddd1-4c8b-9045-914c5e3555d4`) **FINISHED** (`455s`): downloaded to `releases/biomechasoft-control-v1.3.0.apk` (`87.86 MB`, URL: `https://expo.dev/artifacts/eas/j5u7M6jZ5D9pop6-ePgHPqkK-hTRiXVKGcJcM5_Utv4.apk`).
 - Updated `README.md` with full v1.3.0 feature notes, EAS download link, AI `tap-and-grab` usage, and clean MSI reinstall snippet; pushed docs to `origin biomechasoft`.
+- Consulted Gemini directly on user's connected phone (`slot 1`, `Android 34`) via AI Connector, then replaced the boxy mouse pad in `mobile-app-control/components/LaptopViewer.tsx` with a draggable **Butterfly Floating Mouse**:
+  - Curved **Left/Right Click wings** with active press glow, tactile **Center Scroll Ball** with rolling `Animated` ridges, drag-anywhere **MOVE** antenna pill using `Animated.ValueXY` (60Hz direct cursor follow), and idle auto-dim opacity (`0.52` → `0.96`). Passed `npx tsc --noEmit` (0 errors).

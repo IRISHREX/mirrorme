@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   Dimensions,
   Image,
   LayoutChangeEvent,
@@ -130,9 +131,26 @@ export default function LaptopViewer({
   const activeSessionRef = useRef<SavedPcSession | null>(null);
   const manualDisconnectRef = useRef(false);
   const cursorPosRef = useRef({ x: 0.5, y: 0.5 });
-  const padLastTouchRef = useRef<{ x: number; y: number } | null>(null);
-  const padMovedRef = useRef(false);
   const scrollLastYRef = useRef<number | null>(null);
+
+  // Draggable Butterfly Floating Mouse (Animated values = zero React re-render lag)
+  const butterflyPos = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const butterflyOffsetRef = useRef({ x: 0, y: 0 });
+  const butterflyDragStartRef = useRef<{ px: number; py: number; ox: number; oy: number } | null>(null);
+  const butterflyOpacity = useRef(new Animated.Value(0.55)).current;
+  const scrollRidgeY = useRef(new Animated.Value(0)).current;
+  const scrollRidgeOffsetRef = useRef(0);
+  const butterflyLastMoveRef = useRef(0);
+  const [activeWing, setActiveWing] = useState<'left' | 'right' | null>(null);
+  const idleDimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const wakeButterfly = () => {
+    if (idleDimTimerRef.current) clearTimeout(idleDimTimerRef.current);
+    Animated.timing(butterflyOpacity, { toValue: 0.96, duration: 90, useNativeDriver: true }).start();
+    idleDimTimerRef.current = setTimeout(() => {
+      Animated.timing(butterflyOpacity, { toValue: 0.52, duration: 350, useNativeDriver: true }).start();
+    }, 1800);
+  };
   const fallbackRef = useRef<{ enabled: boolean; relayUrl: string; code: string; pin: string }>({
     enabled: true,
     relayUrl,
@@ -513,100 +531,144 @@ export default function LaptopViewer({
     sendInput({ t: 'key', k: key, down: false });
   };
 
-  // Transparent floating mouse pad handlers (relative drag + tap=left click)
-  const mousePadHandlers = {
+  // Draggable Butterfly Floating Mouse handlers (drag moves puck & laptop cursor follows!)
+  const butterflyBodyHandlers = (boxW: number, boxH: number) => ({
     onStartShouldSetResponder: () => ctrlGranted,
     onMoveShouldSetResponder: () => ctrlGranted,
     onResponderGrant: (e: any) => {
-      padLastTouchRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-      padMovedRef.current = false;
+      wakeButterfly();
+      butterflyDragStartRef.current = {
+        px: e.nativeEvent.pageX,
+        py: e.nativeEvent.pageY,
+        ox: butterflyOffsetRef.current.x,
+        oy: butterflyOffsetRef.current.y,
+      };
     },
     onResponderMove: (e: any) => {
-      const last = padLastTouchRef.current;
-      if (!last) return;
-      const dx = (e.nativeEvent.pageX - last.x) / 360;
-      const dy = (e.nativeEvent.pageY - last.y) / 360;
-      padLastTouchRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
-      if (Math.hypot(dx, dy) > 0.004) padMovedRef.current = true;
-      const nx = Math.max(0, Math.min(1, cursorPosRef.current.x + dx * 1.45));
-      const ny = Math.max(0, Math.min(1, cursorPosRef.current.y + dy * 1.45));
-      cursorPosRef.current = { x: nx, y: ny };
-      sendInput({ t: 'move', x: nx, y: ny });
-    },
-    onResponderRelease: () => {
-      padLastTouchRef.current = null;
-      if (!padMovedRef.current && ctrlGranted) {
-        const { x, y } = cursorPosRef.current;
-        const btn = rightClickMode ? 'right' : 'left';
-        sendInput({ t: 'down', b: btn, x, y });
-        sendInput({ t: 'up', b: btn, x, y });
+      const st = butterflyDragStartRef.current;
+      if (!st) return;
+      const maxX = Math.max(40, boxW * 0.42);
+      const maxY = Math.max(40, boxH * 0.42);
+      const nx = Math.max(-maxX, Math.min(maxX, st.ox + (e.nativeEvent.pageX - st.px)));
+      const ny = Math.max(-maxY, Math.min(maxY, st.oy + (e.nativeEvent.pageY - st.py)));
+      butterflyOffsetRef.current = { x: nx, y: ny };
+      butterflyPos.setValue({ x: nx, y: ny });
+
+      const now = Date.now();
+      if (now - butterflyLastMoveRef.current >= 16) {
+        butterflyLastMoveRef.current = now;
+        const normX = Math.max(0, Math.min(1, 0.5 + nx / Math.max(1, maxX * 2)));
+        const normY = Math.max(0, Math.min(1, 0.5 + ny / Math.max(1, maxY * 2)));
+        cursorPosRef.current = { x: normX, y: normY };
+        sendInput({ t: 'move', x: normX, y: normY });
       }
     },
-  };
+    onResponderRelease: () => {
+      butterflyDragStartRef.current = null;
+      wakeButterfly();
+    },
+  });
 
-  const scrollStripHandlers = {
+  const scrollBallHandlers = {
     onStartShouldSetResponder: () => ctrlGranted,
     onMoveShouldSetResponder: () => ctrlGranted,
     onResponderGrant: (e: any) => {
+      wakeButterfly();
       scrollLastYRef.current = e.nativeEvent.pageY;
     },
     onResponderMove: (e: any) => {
       if (scrollLastYRef.current === null) return;
       const dy = e.nativeEvent.pageY - scrollLastYRef.current;
-      if (Math.abs(dy) >= 10) {
+      if (Math.abs(dy) >= 6) {
         scrollLastYRef.current = e.nativeEvent.pageY;
-        sendInput({ t: 'wheel', d: dy > 0 ? -120 : 120 });
+        scrollRidgeOffsetRef.current = ((scrollRidgeOffsetRef.current + dy) % 10 + 10) % 10 - 5;
+        scrollRidgeY.setValue(scrollRidgeOffsetRef.current);
+        sendInput({ t: 'wheel', d: dy > 0 ? -90 : 90 });
       }
     },
     onResponderRelease: () => {
       scrollLastYRef.current = null;
+      Animated.spring(scrollRidgeY, { toValue: 0, useNativeDriver: true, friction: 6 }).start();
+      scrollRidgeOffsetRef.current = 0;
+      wakeButterfly();
     },
   };
 
-  const clickMouseButton = (btn: 'left' | 'right') => {
+  const clickWing = (btn: 'left' | 'right') => {
     if (!ctrlGranted) return;
+    wakeButterfly();
+    setActiveWing(btn);
     const { x, y } = cursorPosRef.current;
     sendInput({ t: 'down', b: btn, x, y });
-    sendInput({ t: 'up', b: btn, x, y });
+    setTimeout(() => {
+      sendInput({ t: 'up', b: btn, x, y });
+      setActiveWing((cur) => (cur === btn ? null : cur));
+    }, 65);
   };
 
-  const renderMousePadOverlay = () =>
+  const renderMousePadOverlay = (boxW = stageSize.w, boxH = stageSize.h) =>
     showMousePad && ctrlGranted ? (
       <View style={styles.mouseOverlay} pointerEvents="box-none">
-        <View style={styles.mousePadCard}>
-          <View style={styles.mousePadHeader}>
-            <View style={styles.rowCenter}>
-              <Ionicons name="navigate-outline" size={12} color="#f5b301" />
-              <Text style={styles.mousePadTitle}>MOUSE PAD</Text>
+        <Animated.View
+          style={[
+            styles.butterflyWrap,
+            {
+              opacity: butterflyOpacity,
+              transform: [{ translateX: butterflyPos.x }, { translateY: butterflyPos.y }],
+            },
+          ]}
+        >
+          {/* Floating mini close / antenna bar */}
+          <View style={styles.butterflyTopRow}>
+            <View style={styles.butterflyDragPill} {...butterflyBodyHandlers(boxW, boxH)}>
+              <View style={styles.antennaDot} />
+              <Text style={styles.butterflyDragText}>MOVE</Text>
+              <View style={styles.antennaDot} />
             </View>
-            <Pressable style={styles.mouseCloseBtn} onPress={() => setShowMousePad(false)}>
-              <Ionicons name="close" size={13} color="#e8ecf2" />
+            <Pressable style={styles.butterflyCloseBtn} onPress={() => setShowMousePad(false)}>
+              <Ionicons name="close" size={11} color="#f8fafc" />
             </Pressable>
           </View>
-          <View style={styles.mousePadBody}>
-            <View style={styles.mouseSurface} {...mousePadHandlers}>
-              <Ionicons name="move-outline" size={20} color="rgba(245, 179, 1, 0.55)" />
-              <Text style={styles.mouseHint}>Drag to move · Tap to click</Text>
-            </View>
-            <View style={styles.scrollStrip} {...scrollStripHandlers}>
-              <Pressable onPress={() => sendInput({ t: 'wheel', d: 180 })}>
-                <Ionicons name="chevron-up" size={14} color="#e8ecf2" />
-              </Pressable>
-              <Text style={styles.scrollLabel}>S</Text>
-              <Pressable onPress={() => sendInput({ t: 'wheel', d: -180 })}>
-                <Ionicons name="chevron-down" size={14} color="#e8ecf2" />
-              </Pressable>
-            </View>
-          </View>
-          <View style={styles.mouseBtnRow}>
-            <Pressable style={styles.mouseClickBtn} onPress={() => clickMouseButton('left')}>
-              <Text style={styles.mouseClickText}>LEFT CLICK</Text>
+
+          {/* Butterfly body: Left Wing | Tactile Scroll Ball | Right Wing */}
+          <View style={styles.butterflyBody}>
+            <Pressable
+              style={[
+                styles.wingBtn,
+                styles.wingLeft,
+                activeWing === 'left' && styles.wingPressed,
+              ]}
+              onPress={() => clickWing('left')}
+            >
+              <Text style={styles.wingLabel}>L</Text>
+              <Text style={styles.wingSub}>CLICK</Text>
             </Pressable>
-            <Pressable style={[styles.mouseClickBtn, styles.mouseRightBtn]} onPress={() => clickMouseButton('right')}>
-              <Text style={styles.mouseClickText}>RIGHT CLICK</Text>
+
+            <View style={styles.ballHousing}>
+              <View style={styles.scrollBall} {...scrollBallHandlers}>
+                <Animated.View
+                  style={[styles.ballRidges, { transform: [{ translateY: scrollRidgeY }] }]}
+                >
+                  <View style={styles.ridgeLine} />
+                  <View style={styles.ridgeLine} />
+                  <View style={styles.ridgeLine} />
+                </Animated.View>
+              </View>
+            </View>
+
+            <Pressable
+              style={[
+                styles.wingBtn,
+                styles.wingRight,
+                activeWing === 'right' && styles.wingPressed,
+              ]}
+              onPress={() => clickWing('right')}
+            >
+              <Text style={styles.wingLabel}>R</Text>
+              <Text style={styles.wingSub}>CLICK</Text>
             </Pressable>
           </View>
-        </View>
+        </Animated.View>
       </View>
     ) : null;
 
@@ -1027,7 +1089,7 @@ export default function LaptopViewer({
                 <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
               </View>
             )}
-            {renderMousePadOverlay()}
+            {renderMousePadOverlay(stageSize.w, stageSize.h)}
           </View>
 
           {renderToolbar(false)}
@@ -1058,7 +1120,7 @@ export default function LaptopViewer({
               ) : (
                 <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
               )}
-              {renderMousePadOverlay()}
+              {renderMousePadOverlay(landW, landH - 46)}
             </View>
             {renderKeyDrawer()}
             {renderToolbar(true)}
@@ -1290,67 +1352,135 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    justifyContent: 'flex-end',
+    justifyContent: 'center',
     alignItems: 'center',
-    padding: 10,
   },
-  mousePadCard: {
-    width: '92%',
-    maxWidth: 380,
-    backgroundColor: 'rgba(15, 19, 28, 0.56)',
-    borderRadius: 12,
+  butterflyWrap: {
+    alignItems: 'center',
+    gap: 5,
+  },
+  butterflyTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  butterflyDragPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 20, 30, 0.72)',
     borderWidth: 1,
-    borderColor: 'rgba(245, 179, 1, 0.45)',
+    borderColor: 'rgba(245, 179, 1, 0.65)',
+  },
+  antennaDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#f5b301',
+  },
+  butterflyDragText: {
+    color: '#fde047',
+    fontSize: 8.5,
+    fontWeight: '900',
+    fontFamily: 'monospace',
+    letterSpacing: 1.1,
+  },
+  butterflyCloseBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: 'rgba(239, 68, 68, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  butterflyBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 0,
+  },
+  wingBtn: {
+    width: 66,
+    height: 78,
+    backgroundColor: 'rgba(15, 20, 30, 0.64)',
+    borderWidth: 1.2,
+    borderColor: 'rgba(245, 179, 1, 0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  wingLeft: {
+    borderTopLeftRadius: 38,
+    borderBottomLeftRadius: 28,
+    borderTopRightRadius: 14,
+    borderBottomRightRadius: 14,
+    marginRight: -8,
+    paddingRight: 8,
+  },
+  wingRight: {
+    borderTopRightRadius: 38,
+    borderBottomRightRadius: 28,
+    borderTopLeftRadius: 14,
+    borderBottomLeftRadius: 14,
+    marginLeft: -8,
+    paddingLeft: 8,
+  },
+  wingPressed: {
+    backgroundColor: 'rgba(245, 179, 1, 0.42)',
+    borderColor: '#fde047',
+    transform: [{ scale: 0.94 }],
+  },
+  wingLabel: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '900',
+    fontFamily: 'monospace',
+  },
+  wingSub: {
+    color: 'rgba(245, 179, 1, 0.9)',
+    fontSize: 7.5,
+    fontWeight: '800',
+    fontFamily: 'monospace',
+    letterSpacing: 0.8,
+  },
+  ballHousing: {
+    zIndex: 10,
+    width: 48,
+    height: 62,
+    borderRadius: 24,
+    backgroundColor: 'rgba(9, 12, 18, 0.86)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(245, 179, 1, 0.85)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scrollBall: {
+    width: 34,
+    height: 46,
+    borderRadius: 17,
+    backgroundColor: 'rgba(30, 41, 59, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
   },
-  mousePadHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    backgroundColor: 'rgba(10, 12, 18, 0.52)',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  mousePadTitle: { color: '#f5b301', fontSize: 9.5, fontWeight: '800', letterSpacing: 0.9, fontFamily: 'monospace' },
-  mouseCloseBtn: { padding: 2 },
-  mousePadBody: { flexDirection: 'row', height: 118 },
-  mouseSurface: {
-    flex: 1,
+  ballRidges: {
+    gap: 5,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(20, 25, 36, 0.34)',
   },
-  mouseHint: { color: 'rgba(232, 236, 242, 0.72)', fontSize: 10, fontFamily: 'monospace' },
-  scrollStrip: {
-    width: 34,
-    backgroundColor: 'rgba(10, 13, 20, 0.55)',
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 6,
+  ridgeLine: {
+    width: 18,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: '#f5b301',
+    opacity: 0.9,
   },
-  scrollLabel: { color: '#94a3b8', fontSize: 9, fontWeight: '800', fontFamily: 'monospace' },
-  mouseBtnRow: {
-    flexDirection: 'row',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  mouseClickBtn: {
-    flex: 1,
-    paddingVertical: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(24, 30, 42, 0.62)',
-  },
-  mouseRightBtn: {
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
-  },
-  mouseClickText: { color: '#f8fafc', fontSize: 10, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 0.6 },
   landModalRoot: {
     flex: 1,
     backgroundColor: '#000',
