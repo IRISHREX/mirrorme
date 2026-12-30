@@ -1,6 +1,6 @@
 # Biomechasoft (v1.3.0)
 
-**Biomechasoft** is a compact, retro-styled screen sharing, audio streaming, and consent-based remote control suite for **Windows** and **Android** — plus zero-install desktop browser screen sharing (`/share`).
+**Biomechasoft** is a modern, consent-based multi-device screen sharing, audio streaming, and remote control suite for **Windows** and **Android** — plus zero-install desktop browser screen sharing (`/share`).
 
 > **Live Relay Server:** `https://biomechasoft-relay.onrender.com` (`wss://biomechasoft-relay.onrender.com/relay`)
 
@@ -8,43 +8,68 @@
 
 ## Downloads (`biomechasoft` branch)
 
-| Component | Version | File | Purpose |
+| Component | Version | Artifact / Build | Purpose |
 | --- | --- | --- | --- |
-| **Windows Desktop GUI** | `v1.3.0` | `Biomechasoft-Setup-1.3.0.msi` (92.95 MB, attach via [GitHub Releases](https://github.com/IRISHREX/mirrorme/releases/new)) | Simplified **Controller / Host** UI, persistent slot tokens (no `4001` on restart), ask-once **Trusted Devices** with Host-only Revoke, 4-device grid, landscape auto-crop, walkie-talkie mic, Quick Manual (`i`), loopback AI Connector API |
-| **Android Control + PC/Phone Viewer** | `v1.3.0` | `biomechasoft-control-v1.3.0.apk` (87.85 MB, [EAS build](https://expo.dev/accounts/irishh/projects/biomechasoft-control/builds/c061d02e-14ca-4b47-842d-d11916971fff)) | Simplified **HOST (Share) / CONTROLLER** UI, Android top/bottom safe margins, embedded Wi-Fi Host WebSocket server (port `4790`) + offline QR for **Phone → Phone** control, ask-once **Trusted Controllers** with Revoke, fullscreen landscape mode, `Ionicons` vector icons |
+| **Windows Desktop GUI** | `v1.3.0` | `Biomechasoft-Setup-1.3.0.msi` (attach via [GitHub Releases](https://github.com/IRISHREX/mirrorme/releases/new)) | 4-device grid, persistent slot tokens, ask-once **Trusted Devices** with Revoke, per-slot latest-frame decode, click feedback ripple, landscape auto-crop, walkie-talkie mic, Quick Manual (`i`), loopback AI Connector API + atomic `tap-and-grab` |
+| **Android Control + PC/Phone Viewer** | `v1.3.0` | `biomechasoft-control-v1.3.0.apk` ([EAS Build `ad0a7d76`](https://expo.dev/accounts/irishh/projects/biomechasoft-control/builds/ad0a7d76-ddd1-4c8b-9045-914c5e3555d4) · [Direct APK](https://expo.dev/artifacts/eas/j5u7M6jZ5D9pop6-ePgHPqkK-hTRiXVKGcJcM5_Utv4.apk)) | Polished obsidian & amber UI, **Share This Device / Connect to Device** roles, transparent floating **Mouse Pad** overlay (drag, L/R click, scroll strip), **CTRL** clear-while-open key drawer, **Wi-Fi → Online Relay** auto-failover, smooth swipe/drag handlers, embedded Wi-Fi Host server (port `4790`) + offline QR, fullscreen landscape mode |
 | **Android View-Only** | `v1.0.0` | [`releases/biomechasoft.apk`](https://github.com/IRISHREX/mirrorme/raw/biomechasoft/releases/biomechasoft.apk) | View-only phone screen & audio sharing (no `AccessibilityService`) |
 
-> Both Android APKs use different package names (`com.biomechasoft.app` and `com.biomechasoft.control`), so they can be installed side-by-side.
+> Both Android APKs use different package names (`com.biomechasoft.app` and `com.biomechasoft.control`), so they can be installed side-by-side. *(EAS artifact link expires `2027-01-13`.)*
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Fullscreen Landscape PC Control (Android):** Dedicated 90° rotated fullscreen **Landscape Modal** in `LaptopViewer` with accurate inverse contain-rect touch mapping.
-- **Taller Portrait PC Viewport (Android):** Increased normal portrait height to `max(360px, 48% of screen height)`.
-- **Local Network (LAN Wi-Fi) PC Control:** Share your laptop directly over LAN Wi-Fi (`LAN Host` QR card in **Share** tab, persistent `lanShareToken`, same-subnet `role=lan-viewer`).
-- **Saved Sessions Persistence:** `AsyncStorage` on Android saves mirror sessions, PC sessions, and Relay URL (scan `lan-pc` / `local` / `online` QRs once and reconnect in 1 tap); `localStorage` on Desktop GUI saves `Share` tab inputs.
-- **Vector Icons Everywhere:** Replaced emojis with `Ionicons` on Android and crisp inline SVG stroke icons on the Desktop GUI.
-- **Loopback AI Connector API (Windows):** Consent-gated `GET /api/ai/status`, `GET /api/ai/frame?slot=1`, and `POST /api/ai/action` on `127.0.0.1:4789` plus `desktop-gui/ai-connector.js` CLI helper (requires user Allow Control before any action).
+### Android Control App (`mobile-app-control/`)
+- **Professional Obsidian & Amber UI:** Refined dark palette (`#0b0e14`, `#151b26`, `#f5b301`), rounded cards/pills, balanced spacing, and crisp `Ionicons` across Portrait and Landscape views.
+- **Transparent Floating Mouse Pad Overlay:** One toolbar button toggles a semi-transparent trackpad directly over the live screen with **drag-to-move** relative cursor, tap-to-click, dedicated **Left Click** & **Right Click** buttons, and a right-edge vertical **Scroll Strip**.
+- **`CTRL` Clear-While-Open Keyboard Drawer:** Added a **CTRL** modifier chip (`ESC | TAB | CTRL | WIN | BKSP | ENT`) and a clear (`×`) button beside the text box. Pressing **CTRL** or **ENT** sends the key to the remote device and clears the local input box while keeping the keyboard drawer open.
+- **Wi-Fi → Online Relay Auto-Failover:** Toggle **Auto-Fallback Online** right on the Wi-Fi connect card (with optional backup Relay ID & PIN). If the local Wi-Fi connection drops unexpectedly, the viewer automatically switches to the Online Relay without closing the session (`LAN→RELAY` badge) and preserves your trust token.
+- **Smooth Swipe & Drag Gestures:** Fixed responder handlers in `LaptopViewer.tsx` (removed restrictive distance drop threshold) so drags and swipes forward reliably.
+- **Symmetric Labels & Phone-to-Phone Wi-Fi Host:** Updated labels to **Share This Device**, **Connect to Device**, and **Saved Devices**. Embedded `Java-WebSocket` server on port `4790` + offline QR allows direct Phone → Phone Wi-Fi sharing and control with Android safe margins.
 
-## Also Included (from v1.0.0–v1.1.0)
+### Windows Desktop GUI (`laptop-gui/`)
+- **Atomic AI Connector `tap-and-grab`:** Added `POST /api/ai/tap-and-grab` and `node ai-connector.js tap-and-grab <slot> <x> <y>` to send a tap and return the updated JPEG frame in a single round-trip (still strictly consent-gated — returns HTTP `403` until `controlAllowed == true`).
+- **Low-Latency Per-Slot Frame Decoding:** Replaced shared frame queue decoding with a per-slot latest-frame-only `createImageBitmap` loop to prevent lag buildup and cross-slot glitches.
+- **Click Feedback Ripple & Visual Polish:** Added a properly scaled canvas click ripple on remote control clicks and updated `styles.css` surfaces/spacing.
+- **Persistent Tokens & Ask-Once Trust:** `slotTokens` persist across restarts in `%APPDATA%\biomechasoft-desktop-gui\biomechasoft-peers.json` (no `4001 Invalid token` after restart), alongside **Trusted Devices** with Host-only Revoke.
 
-- **Compact Retro Drawer GUI (Windows & Android):** Sleek dark slate-and-amber workstation styling, icon-first controls, slide-over `☰` drawer on desktop for maximum video stage space, and built-in **Quick Manual (`i`)**.
-- **Up to 4 Devices Simultaneously:** `A / 1 / 2 / 4` grid layout across Local Wi-Fi and Online Relay with per-tile controls.
-- **Automatic Landscape Video Fix:** Detects and crops black letterbox/pillarbox bars from landscape videos inside portrait phone streams (`▭ Auto → 16:9 → Full` + `Fit / Fill`).
+---
+
+## Core Features (v1.0.0 – v1.3.0)
+
+- **Up to 4 Devices Simultaneously:** `A / 1 / 2 / 4` grid layout across Local Wi-Fi and Online Relay with per-tile audio, landscape, focus, and disconnect controls.
+- **Automatic Landscape Video Fix:** Detects and crops black letterbox/pillarbox bars from landscape videos inside portrait phone streams (`Auto → 16:9 → Full` + `Fit / Fill`).
 - **Saved Sessions & Direct Ping → Allow:** Permanent 9-digit Device ID, live online LEDs, and one-click **Ping** to request view access.
 - **Two-Step Consent Remote Control:**
   - **Windows → Windows:** Win32 `SendInput` helper with red safety banner & **`Ctrl+Alt+Shift+Q`** panic revoke hotkey.
-  - **Windows → Android:** Consent-gated `AccessibilityService` with **Back (`◀`) / Home (`●`) / Recents (`■`)** dock buttons and notification **Stop Control**.
-  - **Android → Windows (`PC` tab):** View your laptop live on your phone and control mouse/right-click/scroll/keyboard after clicking **Allow Control** on the laptop.
-- **Walkie-Talkie Mic (`🎙`):** Push-to-talk 16 kHz mono audio over the existing WebSocket connection (zero extra connections, low lag).
+  - **Windows → Android:** Consent-gated `AccessibilityService` with **Back / Home / Recents** dock buttons and notification **Stop Control**.
+  - **Android → Windows / Phone:** Live viewer with fullscreen 90° Landscape mode, transparent Mouse Pad, and keyboard drawer after Host clicks **Allow Control**.
+- **Walkie-Talkie Mic:** Push-to-talk 16 kHz mono PCM16LE audio over the existing WebSocket connection (zero extra connections).
 - **Zero-Install Browser Share Link (`/share`):** Share `https://biomechasoft-relay.onrender.com/share?code=<ID>&pin=<PIN>` with any desktop browser to view their screen with no app install.
 
 ---
 
-## Quick Setup & Guides
+## Local AI Connector API (Loopback-Only)
 
-- **Full Developer/Agent Guide, DFD, Versioning & MSI Uninstall/Reinstall:** [`AGENT.md`](AGENT.md)
+Exposed on `http://127.0.0.1:4789` (CLI helper: `laptop-gui/ai-connector.js`):
+
+```powershell
+node laptop-gui/ai-connector.js status
+node laptop-gui/ai-connector.js screenshot 1 phone.jpg
+node laptop-gui/ai-connector.js request-control 1
+node laptop-gui/ai-connector.js tap-and-grab 1 0.5 0.5 phone_after.jpg
+node laptop-gui/ai-connector.js swipe 1 0.5 0.8 0.5 0.2
+node laptop-gui/ai-connector.js back 1
+node laptop-gui/ai-connector.js text 1 "hello"
+node laptop-gui/ai-connector.js release-control 1
+```
+
+---
+
+## Quick Setup & Maintenance
+
+- **Developer / Agent Guide, Architecture DFD & Versioning:** [`AGENT.md`](AGENT.md)
 - **Android Apps & Android 13+ Restricted Settings Fix:** [`ANDROID_REMOTE_CONTROL.md`](ANDROID_REMOTE_CONTROL.md)
 - **Work Log:** [`MEMORY.md`](MEMORY.md) | **Task Tracker:** [`TASK.md`](TASK.md)
 
@@ -58,14 +83,22 @@ If **Biomechasoft Control** is grayed out in **Settings → Accessibility → Do
 ### Uninstall / Reinstall Windows MSI
 ```powershell
 Get-Process -Name "Biomechasoft" -ErrorAction SilentlyContinue | Stop-Process -Force
-msiexec.exe /x "Biomechasoft-Setup-1.1.0.msi" /qn /norestart
-msiexec.exe /i "Biomechasoft-Setup-1.2.0.msi" /qn /norestart
+$old = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*","HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -like "Biomechasoft*" }
+if ($old) {
+  foreach ($entry in $old) {
+    if ($entry.PSChildName -match "^\{.*\}$") {
+      Start-Process msiexec.exe -ArgumentList "/x $($entry.PSChildName) /qn /norestart" -Wait
+    }
+  }
+}
+Start-Process msiexec.exe -ArgumentList "/i `"Biomechasoft-Setup-1.3.0.msi`" /qn /norestart" -Wait
 ```
 
 ---
 
 ## Compatibility
 
-- **Desktop MSI `v1.2.0`** ↔ **View-Only APK `v1.0.0`**: Full view-only, audio, 4-device, and auto-landscape support.
-- **Desktop MSI `v1.2.0`** ↔ **Control APK `v1.2.0`**: Full bidirectional view & consent-based remote control (Local Wi-Fi and Online Relay), LAN PC share, landscape PC mode, Android `◀ ● ■` nav buttons, and loopback AI Connector.
+- **Desktop MSI `v1.3.0`** ↔ **View-Only APK `v1.0.0`**: Full view-only, audio, 4-device, and auto-landscape support.
+- **Desktop MSI `v1.3.0`** ↔ **Control APK `v1.3.0`**: Full bidirectional view & consent-based remote control (Local Wi-Fi and Online Relay), transparent Mouse Pad, LAN→Relay auto-failover, LAN PC share, Android nav buttons, and loopback AI Connector (`tap-and-grab`).
 - **Render Relay (`biomechasoft-relay`)**: Supports `/health`, `/share`, `/relay` (viewer/sender/register presence/ping), and viewer → sender `'A' 'U'` audio.

@@ -104,3 +104,5 @@
   - Added **CTRL** modifier chip & clear (`×`) button in key drawer; pressing **CTRL** or **ENT** clears the input text box while keeping the keyboard drawer open.
   - Added **Auto-Fallback Online** toggle on Wi-Fi LAN connect card (optional Backup Relay ID/PIN) that automatically switches to Online Relay if Wi-Fi drops unexpectedly (`LAN→RELAY` badge).
   - Polished mobile UI in an obsidian + slate + amber theme (`#0b0e14`, `#151b26`, `#f5b301`); verified `npx tsc --noEmit` (0 errors).
+- EAS Android Control APK build (`ad0a7d76-ddd1-4c8b-9045-914c5e3555d4`) **FINISHED** (`455s`): downloaded to `releases/biomechasoft-control-v1.3.0.apk` (`87.86 MB`, URL: `https://expo.dev/artifacts/eas/j5u7M6jZ5D9pop6-ePgHPqkK-hTRiXVKGcJcM5_Utv4.apk`).
+- Updated `README.md` with full v1.3.0 feature notes, EAS download link, AI `tap-and-grab` usage, and clean MSI reinstall snippet; pushed docs to `origin biomechasoft`.
