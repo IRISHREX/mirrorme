@@ -23,4 +23,5 @@
 - 2026-12-30 09:50 IST | completed | Enhance AI connector with atomic tap-and-grab endpoint/CLI and optimize GUI design, real-time rendering, and low-latency click response
 - 2026-12-30 10:05 IST | completed | Fix touch/swipe/drag responder handlers in LaptopViewer.tsx and update role/device labels in mobile-app-control
 - 2026-12-30 16:08 IST | completed | Fix 3 renderer bugs in app.js, rebuild & clean-reinstall Biomechasoft-Setup-1.3.0.msi (uninstalled 1.0.0 & old 1.3.0), smoke-test port 4789, and push source to GitHub
+- 2026-12-30 16:28 IST | completed | Upgrade mobile-app-control UI (professional obsidian+amber polish), add transparent floating mouse pad (L/R click + scroll strip), CTRL clear-while-open key drawer, and Wi-Fi->Online Relay auto-failover
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

@@ -118,9 +118,36 @@ export default function LaptopViewer({
   const [hostType, setHostType] = useState<'laptop' | 'phone'>('laptop');
   const [rightClickMode, setRightClickMode] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
+  const [showMousePad, setShowMousePad] = useState(false);
+  const [ctrlHeld, setCtrlHeld] = useState(false);
   const [typeText, setTypeText] = useState('');
 
+  // Dual-path failover: Wi-Fi (LAN) + Online Relay backup
+  const [onlineFallbackEnabled, setOnlineFallbackEnabled] = useState(true);
+  const [activeLink, setActiveLink] = useState<'lan' | 'relay'>('lan');
+  const [failoverActive, setFailoverActive] = useState(false);
+
   const activeSessionRef = useRef<SavedPcSession | null>(null);
+  const manualDisconnectRef = useRef(false);
+  const cursorPosRef = useRef({ x: 0.5, y: 0.5 });
+  const padLastTouchRef = useRef<{ x: number; y: number } | null>(null);
+  const padMovedRef = useRef(false);
+  const scrollLastYRef = useRef<number | null>(null);
+  const fallbackRef = useRef<{ enabled: boolean; relayUrl: string; code: string; pin: string }>({
+    enabled: true,
+    relayUrl,
+    code: sessionCode,
+    pin: sessionPin,
+  });
+
+  useEffect(() => {
+    fallbackRef.current = {
+      enabled: onlineFallbackEnabled,
+      relayUrl,
+      code: sessionCode,
+      pin: sessionPin,
+    };
+  }, [onlineFallbackEnabled, relayUrl, sessionCode, sessionPin]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const framesRef = useRef(0);
@@ -170,10 +197,19 @@ export default function LaptopViewer({
     sendJson({ type: 'input', evt });
   };
 
-  const openViewerSocket = (url: string, label: string, onOpenMsg: string) => {
-    disconnect();
+  const openViewerSocket = (
+    url: string,
+    label: string,
+    onOpenMsg: string,
+    linkKind: 'lan' | 'relay' = 'lan',
+    isFailover = false
+  ) => {
+    disconnect(false);
+    manualDisconnectRef.current = false;
+    setActiveLink(linkKind);
+    setFailoverActive(isFailover);
     setWsState('waiting');
-    setStatusMsg(`Connecting to ${label}…`);
+    setStatusMsg(isFailover ? `Wi-Fi lost — switching to Online Relay (${label})…` : `Connecting to ${label}…`);
 
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
@@ -261,6 +297,16 @@ export default function LaptopViewer({
     };
 
     ws.onerror = () => {
+      if (
+        !manualDisconnectRef.current &&
+        linkKind === 'lan' &&
+        fallbackRef.current.enabled &&
+        fallbackRef.current.code.replace(/\D/g, '').length >= 6 &&
+        fallbackRef.current.pin.trim().length >= 4 &&
+        fallbackRef.current.relayUrl.trim()
+      ) {
+        return; // onclose will trigger seamless failover
+      }
       setWsState('error');
       setStatusMsg('Connection failed. Check IP/URL & sharing status.');
     };
@@ -270,7 +316,33 @@ export default function LaptopViewer({
         wsRef.current = null;
         setCtrlGranted(false);
         setCtrlPending(false);
+
+        const fb = fallbackRef.current;
+        const canFailover =
+          !manualDisconnectRef.current &&
+          linkKind === 'lan' &&
+          fb.enabled &&
+          fb.code.replace(/\D/g, '').length >= 6 &&
+          fb.pin.trim().length >= 4 &&
+          fb.relayUrl.trim().length > 0 &&
+          ev.code !== 4001 &&
+          ev.code !== 4003;
+
+        if (canFailover) {
+          const cleanCode = fb.code.replace(/\D/g, '');
+          const relayWsUrl = buildRelayViewerUrl(fb.relayUrl, cleanCode, fb.pin);
+          openViewerSocket(
+            relayWsUrl,
+            formatCode(cleanCode),
+            `Online backup active (${formatCode(cleanCode)})`,
+            'relay',
+            true
+          );
+          return;
+        }
+
         setWsState('idle');
+        setFailoverActive(false);
         if (ev.code === 4001) setStatusMsg('Invalid token or PIN.');
         else if (ev.code === 4003) setStatusMsg('Blocked: must be on same Wi-Fi network.');
       }
@@ -316,7 +388,9 @@ export default function LaptopViewer({
     openViewerSocket(
       url,
       label,
-      kind === 'lan-phone' ? 'Connecting to Host Phone over Wi-Fi…' : 'Waiting for laptop to start Host → Wi-Fi…'
+      kind === 'lan-phone' ? 'Connecting to Host Phone over Wi-Fi…' : 'Waiting for laptop to start Host → Wi-Fi…',
+      'lan',
+      false
     );
   };
 
@@ -347,7 +421,9 @@ export default function LaptopViewer({
     openViewerSocket(
       url,
       formatCode(cleanCode),
-      `Waiting for Host (${formatCode(cleanCode)})…`
+      `Waiting for Host (${formatCode(cleanCode)})…`,
+      'relay',
+      false
     );
   };
 
@@ -368,7 +444,8 @@ export default function LaptopViewer({
     }
   };
 
-  const disconnect = () => {
+  const disconnect = (userInitiated = true) => {
+    if (userInitiated) manualDisconnectRef.current = true;
     if (longPressTimerRef.current) {
       clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
@@ -381,12 +458,16 @@ export default function LaptopViewer({
     }
     setCtrlGranted(false);
     setCtrlPending(false);
-    setFrameUri(null);
-    setRemoteName('');
-    setLandscapeMode(false);
-    setWsState('idle');
-    setFps(0);
-    setStatusMsg('Connect via LAN Wi-Fi or Relay.');
+    if (userInitiated) {
+      setFrameUri(null);
+      setRemoteName('');
+      setLandscapeMode(false);
+      setShowMousePad(false);
+      setFailoverActive(false);
+      setWsState('idle');
+      setFps(0);
+      setStatusMsg('Connect via Wi-Fi or Online Relay.');
+    }
   };
 
   const toggleControl = () => {
@@ -408,10 +489,126 @@ export default function LaptopViewer({
     }
   };
 
+  const clearTypeBox = () => {
+    setTypeText('');
+    lastTypedRef.current = '';
+  };
+
   const sendKeyTap = (key: string) => {
+    if (key === 'Control') {
+      // Send Control tap & vanish text inside input box while keeping drawer open
+      sendInput({ t: 'key', k: 'Control', down: true });
+      sendInput({ t: 'key', k: 'Control', down: false });
+      setCtrlHeld((v) => !v);
+      clearTypeBox();
+      return;
+    }
+    if (key === 'Enter') {
+      sendInput({ t: 'key', k: 'Enter', down: true });
+      sendInput({ t: 'key', k: 'Enter', down: false });
+      clearTypeBox();
+      return;
+    }
     sendInput({ t: 'key', k: key, down: true });
     sendInput({ t: 'key', k: key, down: false });
   };
+
+  // Transparent floating mouse pad handlers (relative drag + tap=left click)
+  const mousePadHandlers = {
+    onStartShouldSetResponder: () => ctrlGranted,
+    onMoveShouldSetResponder: () => ctrlGranted,
+    onResponderGrant: (e: any) => {
+      padLastTouchRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+      padMovedRef.current = false;
+    },
+    onResponderMove: (e: any) => {
+      const last = padLastTouchRef.current;
+      if (!last) return;
+      const dx = (e.nativeEvent.pageX - last.x) / 360;
+      const dy = (e.nativeEvent.pageY - last.y) / 360;
+      padLastTouchRef.current = { x: e.nativeEvent.pageX, y: e.nativeEvent.pageY };
+      if (Math.hypot(dx, dy) > 0.004) padMovedRef.current = true;
+      const nx = Math.max(0, Math.min(1, cursorPosRef.current.x + dx * 1.45));
+      const ny = Math.max(0, Math.min(1, cursorPosRef.current.y + dy * 1.45));
+      cursorPosRef.current = { x: nx, y: ny };
+      sendInput({ t: 'move', x: nx, y: ny });
+    },
+    onResponderRelease: () => {
+      padLastTouchRef.current = null;
+      if (!padMovedRef.current && ctrlGranted) {
+        const { x, y } = cursorPosRef.current;
+        const btn = rightClickMode ? 'right' : 'left';
+        sendInput({ t: 'down', b: btn, x, y });
+        sendInput({ t: 'up', b: btn, x, y });
+      }
+    },
+  };
+
+  const scrollStripHandlers = {
+    onStartShouldSetResponder: () => ctrlGranted,
+    onMoveShouldSetResponder: () => ctrlGranted,
+    onResponderGrant: (e: any) => {
+      scrollLastYRef.current = e.nativeEvent.pageY;
+    },
+    onResponderMove: (e: any) => {
+      if (scrollLastYRef.current === null) return;
+      const dy = e.nativeEvent.pageY - scrollLastYRef.current;
+      if (Math.abs(dy) >= 10) {
+        scrollLastYRef.current = e.nativeEvent.pageY;
+        sendInput({ t: 'wheel', d: dy > 0 ? -120 : 120 });
+      }
+    },
+    onResponderRelease: () => {
+      scrollLastYRef.current = null;
+    },
+  };
+
+  const clickMouseButton = (btn: 'left' | 'right') => {
+    if (!ctrlGranted) return;
+    const { x, y } = cursorPosRef.current;
+    sendInput({ t: 'down', b: btn, x, y });
+    sendInput({ t: 'up', b: btn, x, y });
+  };
+
+  const renderMousePadOverlay = () =>
+    showMousePad && ctrlGranted ? (
+      <View style={styles.mouseOverlay} pointerEvents="box-none">
+        <View style={styles.mousePadCard}>
+          <View style={styles.mousePadHeader}>
+            <View style={styles.rowCenter}>
+              <Ionicons name="navigate-outline" size={12} color="#f5b301" />
+              <Text style={styles.mousePadTitle}>MOUSE PAD</Text>
+            </View>
+            <Pressable style={styles.mouseCloseBtn} onPress={() => setShowMousePad(false)}>
+              <Ionicons name="close" size={13} color="#e8ecf2" />
+            </Pressable>
+          </View>
+          <View style={styles.mousePadBody}>
+            <View style={styles.mouseSurface} {...mousePadHandlers}>
+              <Ionicons name="move-outline" size={20} color="rgba(245, 179, 1, 0.55)" />
+              <Text style={styles.mouseHint}>Drag to move · Tap to click</Text>
+            </View>
+            <View style={styles.scrollStrip} {...scrollStripHandlers}>
+              <Pressable onPress={() => sendInput({ t: 'wheel', d: 180 })}>
+                <Ionicons name="chevron-up" size={14} color="#e8ecf2" />
+              </Pressable>
+              <Text style={styles.scrollLabel}>S</Text>
+              <Pressable onPress={() => sendInput({ t: 'wheel', d: -180 })}>
+                <Ionicons name="chevron-down" size={14} color="#e8ecf2" />
+              </Pressable>
+            </View>
+          </View>
+          <View style={styles.mouseBtnRow}>
+            <Pressable style={styles.mouseClickBtn} onPress={() => clickMouseButton('left')}>
+              <Text style={styles.mouseClickText}>LEFT CLICK</Text>
+            </Pressable>
+            <Pressable style={[styles.mouseClickBtn, styles.mouseRightBtn]} onPress={() => clickMouseButton('right')}>
+              <Text style={styles.mouseClickText}>RIGHT CLICK</Text>
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    ) : null;
 
   const handleTypeChange = (next: string) => {
     const prev = lastTypedRef.current;
@@ -510,11 +707,19 @@ export default function LaptopViewer({
       </Pressable>
 
       <Pressable
+        style={[styles.toolBtn, showMousePad && styles.toolActive]}
+        onPress={() => setShowMousePad((v) => !v)}
+        disabled={!ctrlGranted}
+      >
+        <Ionicons name="navigate-outline" size={15} color={showMousePad ? '#f5b301' : '#e8ecf2'} />
+      </Pressable>
+
+      <Pressable
         style={[styles.toolBtn, showKeys && styles.toolActive]}
         onPress={() => setShowKeys((v) => !v)}
         disabled={!ctrlGranted}
       >
-        <Ionicons name="keypad-outline" size={15} color="#e8ecf2" />
+        <Ionicons name="keypad-outline" size={15} color={showKeys ? '#f5b301' : '#e8ecf2'} />
       </Pressable>
 
       {hostType === 'phone' && (
@@ -563,24 +768,39 @@ export default function LaptopViewer({
           {[
             { label: 'ESC', k: 'Escape' },
             { label: 'TAB', k: 'Tab' },
+            { label: 'CTRL', k: 'Control' },
             { label: 'WIN', k: 'Meta' },
             { label: 'BKSP', k: 'Backspace' },
             { label: 'ENT', k: 'Enter' },
-          ].map((item) => (
-            <Pressable key={item.k} style={styles.keyChip} onPress={() => sendKeyTap(item.k)}>
-              <Text style={styles.keyChipText}>{item.label}</Text>
-            </Pressable>
-          ))}
+          ].map((item) => {
+            const isCtrl = item.k === 'Control';
+            return (
+              <Pressable
+                key={item.k}
+                style={[styles.keyChip, isCtrl && ctrlHeld && styles.keyChipActive]}
+                onPress={() => sendKeyTap(item.k)}
+              >
+                <Text style={[styles.keyChipText, isCtrl && ctrlHeld && styles.keyChipTextActive]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
-        <TextInput
-          style={styles.input}
-          placeholder="Type text to send…"
-          placeholderTextColor="#697386"
-          value={typeText}
-          onChangeText={handleTypeChange}
-          autoCorrect={false}
-          autoCapitalize="none"
-        />
+        <View style={styles.keyInputRow}>
+          <TextInput
+            style={[styles.input, { flex: 1 }]}
+            placeholder="Type text to send… (CTRL clears box)"
+            placeholderTextColor="#697386"
+            value={typeText}
+            onChangeText={handleTypeChange}
+            autoCorrect={false}
+            autoCapitalize="none"
+          />
+          <Pressable style={styles.clearBoxBtn} onPress={clearTypeBox}>
+            <Ionicons name="close-circle-outline" size={18} color="#929cae" />
+          </Pressable>
+        </View>
       </View>
     ) : null;
 
@@ -684,6 +904,42 @@ export default function LaptopViewer({
                 onChangeText={setLanToken}
                 autoCapitalize="none"
               />
+              <Pressable
+                style={[styles.fallbackToggle, onlineFallbackEnabled && styles.fallbackToggleOn]}
+                onPress={() => setOnlineFallbackEnabled((v) => !v)}
+              >
+                <View style={styles.rowCenter}>
+                  <Ionicons
+                    name={onlineFallbackEnabled ? 'shield-checkmark' : 'shield-outline'}
+                    size={14}
+                    color={onlineFallbackEnabled ? '#22c55e' : '#8b94a6'}
+                  />
+                  <Text style={styles.fallbackText}>Auto-Fallback Online if Wi-Fi drops</Text>
+                </View>
+                <Text style={[styles.fallbackState, onlineFallbackEnabled && { color: '#22c55e' }]}>
+                  {onlineFallbackEnabled ? 'ON' : 'OFF'}
+                </Text>
+              </Pressable>
+              {onlineFallbackEnabled && (
+                <View style={styles.inputRow}>
+                  <TextInput
+                    style={[styles.input, { flex: 1.4 }]}
+                    placeholder="Backup Relay ID (optional)"
+                    placeholderTextColor="#697386"
+                    value={sessionCode}
+                    onChangeText={setSessionCode}
+                    keyboardType="number-pad"
+                  />
+                  <TextInput
+                    style={[styles.input, { flex: 0.9 }]}
+                    placeholder="PIN"
+                    placeholderTextColor="#697386"
+                    value={sessionPin}
+                    onChangeText={setSessionPin}
+                    keyboardType="number-pad"
+                  />
+                </View>
+              )}
               <View style={styles.btnRow}>
                 <Pressable style={[styles.amberBtn, { flex: 1 }]} onPress={() => connectLan()}>
                   <Ionicons name="play" size={14} color="#191408" />
@@ -740,14 +996,19 @@ export default function LaptopViewer({
             <View style={styles.rowCenter}>
               <View style={[styles.led, { backgroundColor: ledColor }]} />
               <Text style={styles.viewerTitle} numberOfLines={1}>
-                {remoteName || (pcMode === 'lan' ? 'LAN PC' : 'RELAY PC')}
+                {remoteName || (activeLink === 'lan' ? 'LAN DEVICE' : 'RELAY DEVICE')}
               </Text>
+              <View style={[styles.linkBadge, failoverActive && styles.linkBadgeFailover]}>
+                <Text style={styles.linkBadgeText}>
+                  {failoverActive ? 'LAN→RELAY' : activeLink === 'lan' ? 'WI-FI' : 'ONLINE'}
+                </Text>
+              </View>
             </View>
             <View style={styles.rowCenter}>
               <Text style={styles.viewerMeta}>
                 {frameSize.w}×{frameSize.h} · {fps}fps
               </Text>
-              <Pressable style={styles.stopIconBtn} onPress={disconnect}>
+              <Pressable style={styles.stopIconBtn} onPress={() => disconnect(true)}>
                 <Ionicons name="stop" size={13} color="#fff" />
               </Pressable>
             </View>
@@ -766,6 +1027,7 @@ export default function LaptopViewer({
                 <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
               </View>
             )}
+            {renderMousePadOverlay()}
           </View>
 
           {renderToolbar(false)}
@@ -796,6 +1058,7 @@ export default function LaptopViewer({
               ) : (
                 <Text style={styles.stagePlaceholder}>{statusMsg}</Text>
               )}
+              {renderMousePadOverlay()}
             </View>
             {renderKeyDrawer()}
             {renderToolbar(true)}
@@ -977,7 +1240,117 @@ const styles = StyleSheet.create({
     borderColor: '#454f62',
     alignItems: 'center',
   },
-  keyChipText: { color: '#e6a832', fontSize: 9.5, fontWeight: '800', fontFamily: 'monospace' },
+  keyChipActive: { backgroundColor: '#f5b301', borderColor: '#fde047' },
+  keyChipText: { color: '#f5b301', fontSize: 9.5, fontWeight: '800', fontFamily: 'monospace' },
+  keyChipTextActive: { color: '#141108' },
+  keyInputRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  clearBoxBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 6,
+    backgroundColor: '#252b38',
+    borderWidth: 1,
+    borderColor: '#3b4252',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fallbackToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 7,
+    backgroundColor: '#12161f',
+    borderWidth: 1,
+    borderColor: '#2a303c',
+  },
+  fallbackToggleOn: {
+    borderColor: 'rgba(34, 197, 94, 0.45)',
+    backgroundColor: 'rgba(34, 197, 94, 0.08)',
+  },
+  fallbackText: { color: '#cbd5e1', fontSize: 11, fontWeight: '600' },
+  fallbackState: { color: '#8b94a6', fontSize: 10, fontWeight: '800', fontFamily: 'monospace' },
+  linkBadge: {
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 4,
+    backgroundColor: 'rgba(59, 130, 246, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(59, 130, 246, 0.45)',
+  },
+  linkBadgeFailover: {
+    backgroundColor: 'rgba(245, 179, 1, 0.22)',
+    borderColor: '#f5b301',
+  },
+  linkBadgeText: { color: '#f8fafc', fontSize: 8.5, fontWeight: '800', fontFamily: 'monospace' },
+  mouseOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    padding: 10,
+  },
+  mousePadCard: {
+    width: '92%',
+    maxWidth: 380,
+    backgroundColor: 'rgba(15, 19, 28, 0.56)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 179, 1, 0.45)',
+    overflow: 'hidden',
+  },
+  mousePadHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    backgroundColor: 'rgba(10, 12, 18, 0.52)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  mousePadTitle: { color: '#f5b301', fontSize: 9.5, fontWeight: '800', letterSpacing: 0.9, fontFamily: 'monospace' },
+  mouseCloseBtn: { padding: 2 },
+  mousePadBody: { flexDirection: 'row', height: 118 },
+  mouseSurface: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(20, 25, 36, 0.34)',
+  },
+  mouseHint: { color: 'rgba(232, 236, 242, 0.72)', fontSize: 10, fontFamily: 'monospace' },
+  scrollStrip: {
+    width: 34,
+    backgroundColor: 'rgba(10, 13, 20, 0.55)',
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+  },
+  scrollLabel: { color: '#94a3b8', fontSize: 9, fontWeight: '800', fontFamily: 'monospace' },
+  mouseBtnRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  mouseClickBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(24, 30, 42, 0.62)',
+  },
+  mouseRightBtn: {
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(255, 255, 255, 0.12)',
+  },
+  mouseClickText: { color: '#f8fafc', fontSize: 10, fontWeight: '800', fontFamily: 'monospace', letterSpacing: 0.6 },
   landModalRoot: {
     flex: 1,
     backgroundColor: '#000',

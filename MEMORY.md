@@ -99,3 +99,8 @@
 - Fixed 3 renderer runtime bugs in `laptop-gui/public/app.js` before packaging (`drawClickFeedback` undefined `slot`, invalid `slot.phoneSocket`/`slot.controlAllowed` check in `mousedown`, and `setImmediate` + shared global `bufferQueue` replaced with per-slot latest-frame-only decode).
 - Verified `node -c` on all JS files and `npx tsc --noEmit` in `mobile-app-control/` (0 errors).
 - Built `laptop-gui/dist/Biomechasoft-Setup-1.3.0.msi`, uninstalled old `1.3.0.0` & `1.0.0.0` MSIs (`exit 0`), silently installed new MSI (`exit 0`), and smoke-tested `http://127.0.0.1:4789` (`maxDevices=4, slots=4, aiOk=True, aiSlots=4, tapAndGrabStatus=409, hasV130=True`).
+- Upgraded `mobile-app-control/components/LaptopViewer.tsx` & `App.tsx`:
+  - Transparent floating **Mouse Pad** overlay toggle in toolbar (relative drag cursor, **Left/Right Click** buttons, right-edge vertical **Scroll Strip**).
+  - Added **CTRL** modifier chip & clear (`×`) button in key drawer; pressing **CTRL** or **ENT** clears the input text box while keeping the keyboard drawer open.
+  - Added **Auto-Fallback Online** toggle on Wi-Fi LAN connect card (optional Backup Relay ID/PIN) that automatically switches to Online Relay if Wi-Fi drops unexpectedly (`LAN→RELAY` badge).
+  - Polished mobile UI in an obsidian + slate + amber theme (`#0b0e14`, `#151b26`, `#f5b301`); verified `npx tsc --noEmit` (0 errors).
