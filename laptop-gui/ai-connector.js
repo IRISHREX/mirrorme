@@ -182,6 +182,40 @@ async function postAction(body) {
     console.log(JSON.stringify(await res.json(), null, 2));
     return;
   }
+  if (cmd === 'selectors') {
+    const res = await fetch(`${BASE}/api/ai/selectors?slot=${Number(a1) || 1}`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'telemetry') {
+    const res = await fetch(`${BASE}/api/ai/telemetry?slot=${Number(a1) || 1}&refresh=1`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'appsec') {
+    const res = await fetch(`${BASE}/api/ai/appsec?slot=${Number(a1) || 1}&refresh=1`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'incident-bundle') {
+    const res = await fetch(`${BASE}/api/ai/incident-bundle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot: Number(a1) || 1 }),
+    });
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'audit') {
+    const res = await fetch(`${BASE}/api/ai/audit?limit=${Number(a1) || 20}`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'audit-verify') {
+    const res = await fetch(`${BASE}/api/ai/audit/verify`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
   console.error(`Unknown command: ${cmd}`);
   process.exit(1);
 })().catch((err) => {

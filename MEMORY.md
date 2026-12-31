@@ -127,3 +127,8 @@
   - **#1 Unified QR Pairing:** Added `relayUrl` to Desktop `/api/session` QR payloads in `laptop-gui/server.js`.
   - **#2 Disconnect Cleanup Failsafe:** Added `flushStuckInputs()` in `laptop-gui/electron-main.js` (releases L/R/M mouse buttons + Ctrl/Shift/Alt/Meta keys on disconnect/panic) and automatic `privacyCurtainEnabled = false` cleanup in `ScreenMirrorService.kt` on stop/disconnect.
   - **#3 1-Tap Soft-Resync:** Live `WI-FI ↻` / `ONLINE ↻` / `LAN→RELAY ↻` pill in `LaptopViewer.tsx` sends `{ type: 'control', action: 'resync' }`; `ScreenMirrorService.kt` wakes FPS and forces an immediate fresh frame. Verified `node -c` & `npx tsc --noEmit` (0 errors).
+- Implemented Dev/IT/SecOps **#1–#4**:
+  - **#1 ADB-Less UI Selector Exporter:** `GET /api/ai/selectors?slot=1` + `ai-connector.js selectors` (exports `tap-node`, Appium, and Maestro selectors).
+  - **#2 Device Telemetry & Incident Bundle:** Non-root `collectDeviceTelemetry()` in `ScreenMirrorService.kt` (`model`, `androidVersion`, `foregroundPkg`, `ramAvailMb/Total`, `batteryPct`, `localIp`), `GET /api/ai/telemetry`, and `POST /api/ai/incident-bundle` (`screenshot.jpg`, `ui-tree.json`, `telemetry.json`, `audit-tail.jsonl`).
+  - **#3 Tamper-Evident SHA-256 Hash-Chained Audit Log:** `~/.biomechasoft/audit.jsonl` with automatic password/secret/token/text redaction, `GET /api/ai/audit`, and `GET /api/ai/audit/verify` (CLI: `audit`, `audit-verify`).
+  - **#4 Zero-Root AppSec & Proxy Triage:** Reports `vpnActive`, `proxyHost/Port`, and `userCaCertCount` (`AndroidCAStore`) via `GET /api/ai/appsec` + `ai-connector.js appsec`. Verified `node -c` (0 errors).

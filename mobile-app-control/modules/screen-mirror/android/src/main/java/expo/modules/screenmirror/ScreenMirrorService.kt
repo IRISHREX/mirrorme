@@ -421,6 +421,13 @@ class ScreenMirrorService : Service() {
               )
               emitStatus("mirroring", if (privacyCurtainEnabled) "Privacy curtain enabled" else "Privacy curtain disabled")
             }
+            if (json.optBoolean("getTelemetry", false)) {
+              sendJson(JSONObject().apply {
+                put("type", "telemetry")
+                put("data", collectDeviceTelemetry())
+                put("ts", System.currentTimeMillis())
+              })
+            }
           }
         }
         "clipboard-sync" -> {
@@ -440,6 +447,63 @@ class ScreenMirrorService : Service() {
       }
     } catch (_: Exception) {
     }
+  }
+
+  /**
+   * Collect non-root device diagnostics + AppSec triage metadata (no ADB required).
+   */
+  private fun collectDeviceTelemetry(): JSONObject {
+    val obj = JSONObject()
+    try {
+      obj.put("model", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+      obj.put("androidVersion", Build.VERSION.RELEASE)
+      obj.put("sdkInt", Build.VERSION.SDK_INT)
+      obj.put("localIp", TrustStore.getLocalIpAddress())
+
+      val fgPkg = try {
+        BiomechasoftAccessibilityService.instance?.rootInActiveWindow?.packageName?.toString() ?: ""
+      } catch (_: Exception) { "" }
+      obj.put("foregroundPkg", fgPkg)
+
+      try {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mi = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        obj.put("ramAvailMb", mi.availMem / (1024 * 1024))
+        obj.put("ramTotalMb", mi.totalMem / (1024 * 1024))
+        obj.put("lowMemory", mi.lowMemory)
+      } catch (_: Exception) {}
+
+      try {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+        obj.put("batteryPct", bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))
+      } catch (_: Exception) {}
+
+      // AppSec Triage: VPN, HTTP proxy, and user-installed CA certificates (e.g. Burp/mitmproxy)
+      var vpnActive = false
+      try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val net = cm.activeNetwork
+        val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+        vpnActive = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+      } catch (_: Exception) {}
+      obj.put("vpnActive", vpnActive)
+      obj.put("proxyHost", System.getProperty("http.proxyHost") ?: "")
+      obj.put("proxyPort", System.getProperty("http.proxyPort") ?: "")
+
+      var userCaCount = 0
+      try {
+        val ks = java.security.KeyStore.getInstance("AndroidCAStore")
+        ks.load(null)
+        val aliases = ks.aliases()
+        while (aliases.hasMoreElements()) {
+          val a = aliases.nextElement()
+          if (a.startsWith("user:")) userCaCount += 1
+        }
+      } catch (_: Exception) {}
+      obj.put("userCaCertCount", userCaCount)
+    } catch (_: Exception) {}
+    return obj
   }
 
   private fun computeCaptureSize() {

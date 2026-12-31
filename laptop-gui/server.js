@@ -1,3 +1,4 @@
+const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
@@ -109,6 +110,9 @@ function createDeviceSlot(id, initialToken) {
     lastUiTree: null,
     lastUiTreeAt: 0,
     uiTreeWaiters: [],
+    lastTelemetry: null,
+    lastTelemetryAt: 0,
+    telemetryWaiters: [],
     controlAllowed: false,
     viewerSockets: new Set(),
   };
@@ -135,6 +139,54 @@ function createMirrorServer(options = {}) {
     if (recordingSteps.length < 200) {
       recordingSteps.push({ ...step, ts: Date.now() });
     }
+  }
+
+  // Tamper-Evident Hash-Chained JSONL Audit Log (#3 Security & Compliance)
+  const AUDIT_DIR = path.join(os.homedir(), '.biomechasoft');
+  const AUDIT_PATH = path.join(AUDIT_DIR, 'audit.jsonl');
+  let auditSeq = 0;
+  let auditPrevHash = '0'.repeat(64);
+  try {
+    if (fs.existsSync(AUDIT_PATH)) {
+      const lines = fs.readFileSync(AUDIT_PATH, 'utf8').trim().split('\n').filter(Boolean);
+      if (lines.length > 0) {
+        const last = JSON.parse(lines[lines.length - 1]);
+        auditSeq = Number(last.seq) || lines.length;
+        auditPrevHash = String(last.hash || auditPrevHash);
+      }
+    }
+  } catch {}
+
+  function redactDetails(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (/pass|secret|token|pin|text|otp/i.test(k)) {
+        out[k] = '[REDACTED]';
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function appendAuditLog(slotId, event, details = {}) {
+    try {
+      fs.mkdirSync(AUDIT_DIR, { recursive: true });
+      auditSeq += 1;
+      const entry = {
+        seq: auditSeq,
+        ts: new Date().toISOString(),
+        slot: slotId || 0,
+        event: String(event || ''),
+        details: redactDetails(details),
+        prevHash: auditPrevHash,
+      };
+      const hash = crypto.createHash('sha256').update(JSON.stringify(entry)).digest('hex');
+      entry.hash = hash;
+      auditPrevHash = hash;
+      fs.appendFileSync(AUDIT_PATH, `${JSON.stringify(entry)}\n`, 'utf8');
+    } catch {}
   }
 
   function getSlot(slotId) {
@@ -710,6 +762,159 @@ function createMirrorServer(options = {}) {
       await new Promise((r) => setTimeout(r, 180));
     }
     res.json({ ok: true, played: name, slot: slot.id, stepCount: steps.length });
+    appendAuditLog(slot.id, 'macro-play', { name, stepCount: steps.length });
+  });
+
+  // #1 ADB-Less UI Selector Exporter (tap-node, Appium, Maestro)
+  app.get('/api/ai/selectors', (req, res) => {
+    const slot = getSlot(req.query.slot || 1);
+    const nodes = Array.isArray(slot.lastUiTree) ? slot.lastUiTree : [];
+    const selectors = nodes.map((n, idx) => {
+      const label = n.text || n.desc || n.id || '';
+      return {
+        index: idx,
+        cls: n.cls || '',
+        clickable: Boolean(n.clickable),
+        cx: n.cx,
+        cy: n.cy,
+        tapNode: label ? `node ai-connector.js tap-node ${slot.id} "${String(label).replace(/"/g, '\\"')}"` : null,
+        appium: n.id ? `~${n.id}` : n.desc ? `~${n.desc}` : n.text ? `//*[@text="${n.text}"]` : null,
+        maestro: n.id ? { id: n.id } : n.text ? { text: n.text } : null,
+      };
+    });
+    res.json({ ok: true, slot: slot.id, count: selectors.length, selectors });
+  });
+
+  // #2 Non-Root Device Telemetry & #4 AppSec Triage
+  async function fetchSlotTelemetry(slot, refresh = true) {
+    if (refresh || !slot.lastTelemetry) {
+      const waitPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          slot.telemetryWaiters = slot.telemetryWaiters.filter((fn) => fn !== onData);
+          resolve(false);
+        }, 1400);
+        const onData = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        slot.telemetryWaiters.push(onData);
+      });
+      slot.phoneSocket.send(JSON.stringify({ type: 'android-action', getTelemetry: true }));
+      await waitPromise;
+    }
+    return slot.lastTelemetry;
+  }
+
+  app.get('/api/ai/telemetry', async (req, res) => {
+    const slot = getSlot(req.query.slot || 1);
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const data = await fetchSlotTelemetry(slot, req.query.refresh !== '0');
+    if (!data) {
+      res.status(504).json({ error: 'Timed out waiting for telemetry (requires updated Control APK).' });
+      return;
+    }
+    res.json({ ok: true, slot: slot.id, ts: slot.lastTelemetryAt, telemetry: data });
+  });
+
+  app.get('/api/ai/appsec', async (req, res) => {
+    const slot = getSlot(req.query.slot || 1);
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const data = await fetchSlotTelemetry(slot, req.query.refresh !== '0');
+    if (!data) {
+      res.status(504).json({ error: 'Timed out waiting for AppSec telemetry.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      slot: slot.id,
+      appsec: {
+        foregroundPkg: data.foregroundPkg || '',
+        androidVersion: data.androidVersion || '',
+        vpnActive: Boolean(data.vpnActive),
+        proxyConfigured: Boolean(data.proxyHost),
+        proxyHost: data.proxyHost || '',
+        proxyPort: data.proxyPort || '',
+        userCaCertCount: Number(data.userCaCertCount) || 0,
+      },
+    });
+  });
+
+  // #2 1-Click Incident Bundle (screenshot + UI tree + telemetry + audit tail)
+  app.post('/api/ai/incident-bundle', async (req, res) => {
+    const slot = getSlot(req.body?.slot || 1);
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dir = path.join(os.tmpdir(), 'biomechasoft-incidents', `slot${slot.id}-${stamp}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const files = [];
+    if (slot.lastFrameBuffer) {
+      fs.writeFileSync(path.join(dir, 'screenshot.jpg'), slot.lastFrameBuffer);
+      files.push('screenshot.jpg');
+    }
+    if (slot.lastUiTree) {
+      fs.writeFileSync(path.join(dir, 'ui-tree.json'), JSON.stringify(slot.lastUiTree, null, 2));
+      files.push('ui-tree.json');
+    }
+    if (slot.lastTelemetry) {
+      fs.writeFileSync(path.join(dir, 'telemetry.json'), JSON.stringify(slot.lastTelemetry, null, 2));
+      files.push('telemetry.json');
+    }
+    if (fs.existsSync(AUDIT_PATH)) {
+      const tail = fs.readFileSync(AUDIT_PATH, 'utf8').trim().split('\n').slice(-100).join('\n');
+      fs.writeFileSync(path.join(dir, 'audit-tail.jsonl'), `${tail}\n`);
+      files.push('audit-tail.jsonl');
+    }
+    appendAuditLog(slot.id, 'incident-bundle', { files });
+    res.json({ ok: true, slot: slot.id, bundleDir: dir, files });
+  });
+
+  // #3 Audit Log Viewer & SHA-256 Chain Verifier
+  app.get('/api/ai/audit', (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    if (!fs.existsSync(AUDIT_PATH)) {
+      res.json({ ok: true, count: 0, path: AUDIT_PATH, entries: [] });
+      return;
+    }
+    const lines = fs.readFileSync(AUDIT_PATH, 'utf8').trim().split('\n').filter(Boolean);
+    const entries = lines.slice(-limit).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    res.json({ ok: true, count: entries.length, total: lines.length, path: AUDIT_PATH, entries });
+  });
+
+  app.get('/api/ai/audit/verify', (_req, res) => {
+    if (!fs.existsSync(AUDIT_PATH)) {
+      res.json({ ok: true, valid: true, entries: 0, message: 'No audit entries yet.' });
+      return;
+    }
+    const lines = fs.readFileSync(AUDIT_PATH, 'utf8').trim().split('\n').filter(Boolean);
+    let expectedPrev = '0'.repeat(64);
+    for (let i = 0; i < lines.length; i += 1) {
+      const parsed = JSON.parse(lines[i]);
+      const { hash, ...body } = parsed;
+      if (parsed.prevHash !== expectedPrev) {
+        res.json({ ok: true, valid: false, brokenAtLine: i + 1, reason: 'prevHash mismatch' });
+        return;
+      }
+      const recomputed = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+      if (recomputed !== hash) {
+        res.json({ ok: true, valid: false, brokenAtLine: i + 1, reason: 'hash mismatch (tampered)' });
+        return;
+      }
+      expectedPrev = hash;
+    }
+    res.json({ ok: true, valid: true, entries: lines.length, tipHash: expectedPrev });
   });
 
   const server = http.createServer(app);
@@ -952,6 +1157,11 @@ function createMirrorServer(options = {}) {
             slot.lastUiTree = Array.isArray(msg.nodes) ? msg.nodes : [];
             slot.lastUiTreeAt = msg.ts || Date.now();
             const waiters = slot.uiTreeWaiters.splice(0);
+            for (const fn of waiters) { try { fn(); } catch {} }
+          } else if (msg.type === 'telemetry') {
+            slot.lastTelemetry = msg.data && typeof msg.data === 'object' ? msg.data : {};
+            slot.lastTelemetryAt = msg.ts || Date.now();
+            const waiters = slot.telemetryWaiters.splice(0);
             for (const fn of waiters) { try { fn(); } catch {} }
           } else if (msg.type === 'clipboard-sync') {
             if (typeof msg.text === 'string' && msg.text.length <= 8192) {
