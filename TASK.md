@@ -27,4 +27,6 @@
 - 2026-12-30 16:36 IST | completed | EAS Android Control APK build finished (builds/ad0a7d76-ddd1-4c8b-9045-914c5e3555d4, 455s, downloaded 87.86 MB)
 - 2026-12-30 18:57 IST | completed | Update README.md for v1.3.0 (mouse pad, CTRL clear, LAN->Relay failover, AI tap-and-grab, EAS APK link) and push docs to GitHub
 - 2026-12-31 05:29 IST | completed | Consult Gemini on connected phone via AI Connector & replace mouse pad with draggable frosted-glass Butterfly Floating Mouse (L/R wings, rolling scroll ball, direct cursor follow, auto-dim opacity)
+- 2026-12-31 05:30 IST | ongoing | EAS Android Control APK build queued with Butterfly Floating Mouse (builds/0ae1f406-cafa-4cda-8c27-d4c9637fb2dd, 3.3 MB upload)
+- 2026-12-31 05:35 IST | completed | Implement Gemini #5 Semantic Accessibility UI Tree (Kotlin dumpUiTree + Enter key, /api/ai/ui-tree, /api/ai/tap-node, ai-connector.js CLI) and push to GitHub
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

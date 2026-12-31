@@ -108,3 +108,8 @@
 - Updated `README.md` with full v1.3.0 feature notes, EAS download link, AI `tap-and-grab` usage, and clean MSI reinstall snippet; pushed docs to `origin biomechasoft`.
 - Consulted Gemini directly on user's connected phone (`slot 1`, `Android 34`) via AI Connector, then replaced the boxy mouse pad in `mobile-app-control/components/LaptopViewer.tsx` with a draggable **Butterfly Floating Mouse**:
   - Curved **Left/Right Click wings** with active press glow, tactile **Center Scroll Ball** with rolling `Animated` ridges, drag-anywhere **MOVE** antenna pill using `Animated.ValueXY` (60Hz direct cursor follow), and idle auto-dim opacity (`0.52` → `0.96`). Passed `npx tsc --noEmit` (0 errors).
+- Queued EAS Android Control APK build with Butterfly Floating Mouse (`0ae1f406-cafa-4cda-8c27-d4c9637fb2dd`, 3.3 MB uploaded in 3s).
+- Implemented Gemini #5 (**Semantic Accessibility UI Tree + Deterministic Tap-by-Label**):
+  - `BiomechasoftAccessibilityService.kt`: added consent-gated `dumpUiTree(maxNodes=90)` (returns compact `text`, `desc`, `id`, `cls`, `clickable`, `editable`, `scrollable`, normalized `cx`, `cy`) + `Enter` key (`ACTION_IME_ENTER`).
+  - `ScreenMirrorService.kt`: handled `dumpUi: true` inside `android-action` and returned `{ type: "ui-tree", nodes, ts }`.
+  - `laptop-gui/server.js` + `ai-connector.js`: added `GET /api/ai/ui-tree?slot=1&refresh=1`, `POST /api/ai/tap-node`, and CLI commands `ui-tree` / `tap-node`. Verified `node -c` (0 errors).

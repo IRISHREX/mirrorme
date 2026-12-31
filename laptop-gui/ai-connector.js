@@ -111,6 +111,33 @@ async function postAction(body) {
     await postAction({ slot: Number(a1) || 1, action: 'key', key: a2 || '' });
     return;
   }
+  if (cmd === 'ui-tree') {
+    const slot = Number(a1) || 1;
+    const res = await fetch(`${BASE}/api/ai/ui-tree?slot=${slot}&refresh=1`);
+    const json = await res.json();
+    if (!res.ok) {
+      console.error('Error:', json.error || res.statusText);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(json, null, 2));
+    return;
+  }
+  if (cmd === 'tap-node') {
+    const slot = Number(a1) || 1;
+    const query = a2 || '';
+    const res = await fetch(`${BASE}/api/ai/tap-node`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot, query }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      console.error('Error:', json.error || res.statusText);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(json, null, 2));
+    return;
+  }
   console.error(`Unknown command: ${cmd}`);
   process.exit(1);
 })().catch((err) => {

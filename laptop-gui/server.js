@@ -106,6 +106,9 @@ function createDeviceSlot(id, initialToken) {
     lastAppliedConfig: null,
     lastFrameBuffer: null,
     lastFrameAt: 0,
+    lastUiTree: null,
+    lastUiTreeAt: 0,
+    uiTreeWaiters: [],
     controlAllowed: false,
     viewerSockets: new Set(),
   };
@@ -522,6 +525,78 @@ function createMirrorServer(options = {}) {
     });
   });
 
+  // Semantic Accessibility UI Tree (strictly consent-gated)
+  app.get('/api/ai/ui-tree', async (req, res) => {
+    const slot = getSlot(req.query.slot || 1);
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const refresh = req.query.refresh !== '0';
+    if (refresh || !slot.lastUiTree) {
+      const waitPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          slot.uiTreeWaiters = slot.uiTreeWaiters.filter((fn) => fn !== onTree);
+          resolve(false);
+        }, 1200);
+        const onTree = () => {
+          clearTimeout(timer);
+          resolve(true);
+        };
+        slot.uiTreeWaiters.push(onTree);
+      });
+      slot.phoneSocket.send(JSON.stringify({ type: 'android-action', dumpUi: true }));
+      await waitPromise;
+    }
+    if (!slot.lastUiTree) {
+      res.status(504).json({ error: 'Timed out waiting for UI tree (requires Biomechasoft Control APK with dumpUi support).' });
+      return;
+    }
+    res.json({ ok: true, slot: slot.id, ts: slot.lastUiTreeAt, count: slot.lastUiTree.length, nodes: slot.lastUiTree });
+  });
+
+  // Deterministic tap-by-label using cached/fresh semantic UI tree
+  app.post('/api/ai/tap-node', async (req, res) => {
+    const body = req.body || {};
+    const slot = getSlot(body.slot || 1);
+    const query = String(body.query || '').trim().toLowerCase();
+    if (!query) {
+      res.status(400).json({ error: 'Missing query text' });
+      return;
+    }
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const nodes = Array.isArray(slot.lastUiTree) ? slot.lastUiTree : [];
+    const match = nodes.find((n) =>
+      String(n.text || '').toLowerCase().includes(query) ||
+      String(n.desc || '').toLowerCase().includes(query) ||
+      String(n.id || '').toLowerCase().includes(query)
+    );
+    if (!match) {
+      res.status(404).json({ error: `No node matching "${query}" in latest UI tree. Call GET /api/ai/ui-tree?slot=${slot.id} first.` });
+      return;
+    }
+    const x = Math.max(0, Math.min(1, Number(match.cx) || 0.5));
+    const y = Math.max(0, Math.min(1, Number(match.cy) || 0.5));
+    slot.phoneSocket.send(JSON.stringify({ type: 'input', evt: { t: 'down', b: 'left', x, y } }));
+    setTimeout(() => {
+      if (slot.phoneSocket && slot.phoneSocket.readyState === WebSocket.OPEN && slot.controlAllowed) {
+        slot.phoneSocket.send(JSON.stringify({ type: 'input', evt: { t: 'up', b: 'left', x, y } }));
+      }
+    }, 55);
+    res.json({ ok: true, slot: slot.id, matched: match, x, y });
+  });
+
   const server = http.createServer(app);
   // Disable perMessageDeflate for binary JPEG frames: huge CPU & latency win in HD mode
   const wss = new WebSocketServer({
@@ -758,6 +833,11 @@ function createMirrorServer(options = {}) {
           } else if (msg.type === 'control-revoked') {
             slot.controlAllowed = false;
             broadcastToSlotViewers(slot, { ...msg, slot: slot.id });
+          } else if (msg.type === 'ui-tree') {
+            slot.lastUiTree = Array.isArray(msg.nodes) ? msg.nodes : [];
+            slot.lastUiTreeAt = msg.ts || Date.now();
+            const waiters = slot.uiTreeWaiters.splice(0);
+            for (const fn of waiters) { try { fn(); } catch {} }
           } else if (msg.type === 'hello') {
             slot.phoneInfo = {
               ...slot.phoneInfo,

@@ -388,6 +388,14 @@ class ScreenMirrorService : Service() {
             if (textVal.isNotEmpty()) {
               BiomechasoftAccessibilityService.instance?.setFocusedText(textVal)
             }
+            if (json.optBoolean("dumpUi", false)) {
+              val nodes = BiomechasoftAccessibilityService.instance?.dumpUiTree() ?: org.json.JSONArray()
+              sendJson(JSONObject().apply {
+                put("type", "ui-tree")
+                put("nodes", nodes)
+                put("ts", System.currentTimeMillis())
+              })
+            }
           }
         }
       }

@@ -12,6 +12,8 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.hypot
 
 /**
@@ -158,6 +160,7 @@ class BiomechasoftAccessibilityService : AccessibilityService() {
           "Escape", "BrowserBack" -> performGlobal("back")
           "Home" -> performGlobal("home")
           "Backspace" -> backspaceFocusedField()
+          "Enter" -> pressEnterOnFocusedField()
           " " -> appendTextToFocusedField(" ")
           else -> {
             if (key.length == 1) {
@@ -235,6 +238,66 @@ class BiomechasoftAccessibilityService : AccessibilityService() {
       putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, base + addition)
     }
     node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+  }
+
+  private fun pressEnterOnFocusedField() {
+    val node = findEditableFocus() ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val sent = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+      if (sent) return
+    }
+    appendTextToFocusedField("\n")
+  }
+
+  /**
+   * Dump a compact semantic UI tree of visible interactive/labeled nodes for
+   * consent-gated AI automation (normalized cx/cy coordinates in 0..1).
+   */
+  fun dumpUiTree(maxNodes: Int = 90): JSONArray {
+    val result = JSONArray()
+    if (!isControlPermitted()) return result
+    val root = rootInActiveWindow ?: return result
+    val (screenW, screenH) = screenSize()
+    val rect = android.graphics.Rect()
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    queue.add(root)
+
+    while (queue.isNotEmpty() && result.length() < maxNodes) {
+      val node = queue.removeFirst()
+      if (!node.isVisibleToUser) continue
+
+      val text = node.text?.toString()?.trim() ?: ""
+      val desc = node.contentDescription?.toString()?.trim() ?: ""
+      val resId = node.viewIdResourceName?.substringAfterLast('/') ?: ""
+      val isInteractive = node.isClickable || node.isEditable || node.isScrollable || node.isLongClickable
+
+      if (isInteractive || text.isNotEmpty() || desc.isNotEmpty()) {
+        node.getBoundsInScreen(rect)
+        if (rect.width() > 0 && rect.height() > 0) {
+          val cx = ((rect.left + rect.right) / 2.0 / screenW).coerceIn(0.0, 1.0)
+          val cy = ((rect.top + rect.bottom) / 2.0 / screenH).coerceIn(0.0, 1.0)
+          val item = JSONObject().apply {
+            if (text.isNotEmpty()) put("text", text.take(120))
+            if (desc.isNotEmpty()) put("desc", desc.take(120))
+            if (resId.isNotEmpty()) put("id", resId.take(64))
+            put("cls", node.className?.toString()?.substringAfterLast('.') ?: "")
+            if (node.isClickable) put("clickable", true)
+            if (node.isEditable) put("editable", true)
+            if (node.isScrollable) put("scrollable", true)
+            put("cx", Math.round(cx * 1000.0) / 1000.0)
+            put("cy", Math.round(cy * 1000.0) / 1000.0)
+          }
+          result.put(item)
+        }
+      }
+
+      val childCount = node.childCount
+      for (i in 0 until childCount) {
+        val child = node.getChild(i)
+        if (child != null) queue.add(child)
+      }
+    }
+    return result
   }
 
   private fun backspaceFocusedField() {
