@@ -138,6 +138,22 @@ async function postAction(body) {
     console.log(JSON.stringify(json, null, 2));
     return;
   }
+  if (cmd === 'paste') {
+    const slot = Number(a1) || 1;
+    const text = a2 || '';
+    const res = await fetch(`${BASE}/api/ai/clipboard`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slot, text, autoPaste: true }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      console.error('Error:', json.error || res.statusText);
+      process.exit(1);
+    }
+    console.log(JSON.stringify(json, null, 2));
+    return;
+  }
   console.error(`Unknown command: ${cmd}`);
   process.exit(1);
 })().catch((err) => {

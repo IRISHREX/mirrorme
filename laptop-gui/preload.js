@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('biomechasoftDesktop', {
   removeTrustedController: (peerId) => ipcRenderer.invoke('trust:removeController', peerId),
   saveTrustedHost: (entry) => ipcRenderer.invoke('trust:saveHost', entry),
   focusWindow: () => ipcRenderer.invoke('window:focus'),
+  readClipboard: () => ipcRenderer.invoke('clipboard:readText'),
+  writeClipboard: (text) => ipcRenderer.invoke('clipboard:writeText', String(text || '')),
   setControlActive: (active) => ipcRenderer.invoke('control:setActive', Boolean(active)),
   injectInput: (evt) => ipcRenderer.send('control:inject', evt),
   onControlRevoked: (cb) => {

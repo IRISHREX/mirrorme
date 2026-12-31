@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, globalShortcut, ipcMain, shell } = require('electron');
 const { createMirrorServer } = require('./server');
 
 let mainWindow = null;
@@ -290,6 +290,19 @@ ipcMain.handle('trust:get', () => {
     trustedControllers: store.trustedControllers || [],
     trustedHosts: store.trustedHosts || [],
   };
+});
+
+ipcMain.handle('clipboard:readText', () => {
+  try { return clipboard.readText() || ''; } catch { return ''; }
+});
+
+ipcMain.handle('clipboard:writeText', (_ev, text) => {
+  try {
+    clipboard.writeText(String(text || '').slice(0, 8192));
+    return true;
+  } catch {
+    return false;
+  }
 });
 
 ipcMain.handle('trust:grantController', (_ev, entry) => {

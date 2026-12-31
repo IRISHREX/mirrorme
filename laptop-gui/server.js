@@ -597,6 +597,27 @@ function createMirrorServer(options = {}) {
     res.json({ ok: true, slot: slot.id, matched: match, x, y });
   });
 
+  // Bidirectional Clipboard Sync / Paste-to-Remote (consent-gated)
+  app.post('/api/ai/clipboard', (req, res) => {
+    const body = req.body || {};
+    const slot = getSlot(body.slot || 1);
+    const text = String(body.text || '').slice(0, 8192);
+    if (!text) {
+      res.status(400).json({ error: 'Missing text' });
+      return;
+    }
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    slot.phoneSocket.send(JSON.stringify({ type: 'clipboard-sync', text, autoPaste: Boolean(body.autoPaste) }));
+    res.json({ ok: true, slot: slot.id, length: text.length, autoPaste: Boolean(body.autoPaste) });
+  });
+
   const server = http.createServer(app);
   // Disable perMessageDeflate for binary JPEG frames: huge CPU & latency win in HD mode
   const wss = new WebSocketServer({
@@ -838,12 +859,18 @@ function createMirrorServer(options = {}) {
             slot.lastUiTreeAt = msg.ts || Date.now();
             const waiters = slot.uiTreeWaiters.splice(0);
             for (const fn of waiters) { try { fn(); } catch {} }
+          } else if (msg.type === 'clipboard-sync') {
+            if (typeof msg.text === 'string' && msg.text.length <= 8192) {
+              broadcastToSlotViewers(slot, { type: 'clipboard-sync', slot: slot.id, text: msg.text });
+            }
           } else if (msg.type === 'hello') {
             slot.phoneInfo = {
               ...slot.phoneInfo,
               device: msg.device || slot.phoneInfo?.device || 'Android Phone',
               width: msg.width,
               height: msg.height,
+              codec: msg.codec || 'jpeg',
+              audioCodec: msg.audioCodec || 'pcm16',
             };
             broadcastToSlotViewers(slot, {
               type: 'phone-connected',
@@ -852,6 +879,8 @@ function createMirrorServer(options = {}) {
               ip: slot.phoneInfo.ip,
               width: slot.phoneInfo.width,
               height: slot.phoneInfo.height,
+              codec: slot.phoneInfo.codec,
+              audioCodec: slot.phoneInfo.audioCodec,
               state: slot.phoneState,
             });
           }

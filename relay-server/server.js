@@ -266,14 +266,18 @@ wss.on('connection', (ws, req) => {
     return;
   }
 
-  if (role === 'sender') {
-    const session = sessions.get(code);
-    if (!session || !session.viewer || session.viewer.readyState !== WebSocket.OPEN) {
-      ws.close(4004, 'Session ID not found or receiver GUI is offline.');
+    if (role === 'sender') {
+    if (!sessions.has(code) && sessions.size >= MAX_SESSIONS) {
+      ws.close(4008, 'Relay server is at capacity.');
       return;
     }
 
-    if (!safeEqual(session.pin, pin)) {
+    let session = sessions.get(code);
+    if (!session) {
+      // Symmetric join: allow sender to create & wait for viewer (no 4004)
+      session = { pin, viewer: null, sender: null, createdAt: Date.now(), senderDevice: '', hostType: url.searchParams.get('hostType') || 'phone', hostId: url.searchParams.get('hostId') || '' };
+      sessions.set(code, session);
+    } else if (!safeEqual(session.pin, pin)) {
       ws.close(4001, 'Incorrect PIN for this session ID.');
       return;
     }
@@ -284,12 +288,16 @@ wss.on('connection', (ws, req) => {
 
     session.sender = ws;
     session.senderDevice = device;
+    session.hostType = url.searchParams.get('hostType') || session.hostType || 'phone';
+    session.hostId = url.searchParams.get('hostId') || session.hostId || '';
 
-    if (session.viewer.readyState === WebSocket.OPEN) {
+    if (session.viewer && session.viewer.readyState === WebSocket.OPEN) {
       session.viewer.send(
         JSON.stringify({
           type: 'phone-connected',
           device,
+          hostType: session.hostType,
+          hostId: session.hostId,
           mode: 'online',
           state: 'connected',
           message: `${device} connected via relay`,
@@ -297,7 +305,15 @@ wss.on('connection', (ws, req) => {
       );
     }
 
-    ws.send(JSON.stringify({ type: 'relay-paired', code, device }));
+    ws.send(
+      JSON.stringify({
+        type: 'relay-paired',
+        code,
+        device,
+        viewerConnected: Boolean(session.viewer && session.viewer.readyState === WebSocket.OPEN),
+        capabilities: { webrtcSignaling: true, clipboardSync: true, codecNegotiation: true },
+      })
+    );
 
     ws.on('message', (data, isBinary) => {
       ws._missedPongs = 0;
@@ -309,7 +325,9 @@ wss.on('connection', (ws, req) => {
           s.viewer.send(data, { binary: true });
         }
       } else {
-        s.viewer.send(data.toString());
+        const text = data.toString();
+        if (text.length > 64 * 1024) return; // Cap signaling / clipboard payloads
+        s.viewer.send(text);
       }
     });
 

@@ -113,3 +113,7 @@
   - `BiomechasoftAccessibilityService.kt`: added consent-gated `dumpUiTree(maxNodes=90)` (returns compact `text`, `desc`, `id`, `cls`, `clickable`, `editable`, `scrollable`, normalized `cx`, `cy`) + `Enter` key (`ACTION_IME_ENTER`).
   - `ScreenMirrorService.kt`: handled `dumpUi: true` inside `android-action` and returned `{ type: "ui-tree", nodes, ts }`.
   - `laptop-gui/server.js` + `ai-connector.js`: added `GET /api/ai/ui-tree?slot=1&refresh=1`, `POST /api/ai/tap-node`, and CLI commands `ui-tree` / `tap-node`. Verified `node -c` (0 errors).
+- Implemented Gemini #4, #2, and #1 groundwork (intentionally skipped #3 per user request):
+  - **#4 Clipboard Sync / Paste-to-Remote:** Electron `clipboard:readText`/`writeText` IPC (`electron-main.js` + `preload.js`), `POST /api/ai/clipboard` + `ai-connector.js paste`, `clipboard-sync` forwarding in `server.js` (8 KB cap), and Android `ClipboardManager` + `autoPaste` in `ScreenMirrorService.kt`.
+  - **#2 Symmetric Relay + Signaling:** `relay-server/server.js` now lets `role=sender` create & wait for `viewer` (no more `4004`), forwards `hostType`/`hostId`, advertises `webrtcSignaling`/`clipboardSync`/`codecNegotiation`, and caps signaling/clipboard JSON payloads at 64 KB.
+  - **#1 Codec Negotiation:** `ScreenMirrorService.kt` advertises `codec: "jpeg"` and `audioCodec: "pcm16"` in `hello`, tracked by `laptop-gui/server.js` for backward-compatible WebCodecs H.264 / Opus upgrades. Verified `node -c` across all JS files (`ALL JS SYNTAX OK`).

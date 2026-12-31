@@ -215,6 +215,8 @@ class ScreenMirrorService : Service() {
           put("device", deviceName)
           put("width", captureWidth)
           put("height", captureHeight)
+          put("codec", "jpeg")
+          put("audioCodec", "pcm16")
           put("audioMode", audioMode)
           put("audioSupported", Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
         }
@@ -395,6 +397,20 @@ class ScreenMirrorService : Service() {
                 put("nodes", nodes)
                 put("ts", System.currentTimeMillis())
               })
+            }
+          }
+        }
+        "clipboard-sync" -> {
+          if (controlAllowed) {
+            val clipText = json.optString("text", "").take(8192)
+            if (clipText.isNotEmpty()) {
+              try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("Biomechasoft", clipText))
+              } catch (_: Exception) {}
+              if (json.optBoolean("autoPaste", false)) {
+                BiomechasoftAccessibilityService.instance?.setFocusedText(clipText)
+              }
             }
           }
         }
