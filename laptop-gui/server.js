@@ -126,6 +126,17 @@ function createMirrorServer(options = {}) {
   const initialSlotTokens = Array.isArray(options.slotTokens) ? options.slotTokens : [];
   const slots = Array.from({ length: MAX_DEVICES }, (_, idx) => createDeviceSlot(idx + 1, initialSlotTokens[idx]));
 
+  // Semantic Macro Record & Replay Engine (#2)
+  const macros = new Map();
+  let recordingMacroName = null;
+  let recordingSteps = [];
+  function recordMacroStep(step) {
+    if (!recordingMacroName) return;
+    if (recordingSteps.length < 200) {
+      recordingSteps.push({ ...step, ts: Date.now() });
+    }
+  }
+
   function getSlot(slotId) {
     const num = Number(slotId);
     if (!Number.isInteger(num) || num < 1 || num > MAX_DEVICES) return slots[0];
@@ -595,6 +606,7 @@ function createMirrorServer(options = {}) {
       }
     }, 55);
     res.json({ ok: true, slot: slot.id, matched: match, x, y });
+    recordMacroStep({ kind: 'tap-node', query });
   });
 
   // Bidirectional Clipboard Sync / Paste-to-Remote (consent-gated)
@@ -615,7 +627,88 @@ function createMirrorServer(options = {}) {
       return;
     }
     slot.phoneSocket.send(JSON.stringify({ type: 'clipboard-sync', text, autoPaste: Boolean(body.autoPaste) }));
+    recordMacroStep({ kind: 'clipboard', text, autoPaste: Boolean(body.autoPaste) });
     res.json({ ok: true, slot: slot.id, length: text.length, autoPaste: Boolean(body.autoPaste) });
+  });
+
+  // Record & Replay Semantic Macro Engine (#2)
+  app.post('/api/ai/macro/start', (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 64);
+    if (!name) {
+      res.status(400).json({ error: 'Macro name required' });
+      return;
+    }
+    recordingMacroName = name;
+    recordingSteps = [];
+    res.json({ ok: true, recording: name });
+  });
+
+  app.post('/api/ai/macro/stop', (_req, res) => {
+    if (!recordingMacroName) {
+      res.status(409).json({ error: 'No macro is currently recording' });
+      return;
+    }
+    const name = recordingMacroName;
+    const steps = recordingSteps.slice();
+    macros.set(name, steps);
+    recordingMacroName = null;
+    recordingSteps = [];
+    res.json({ ok: true, saved: name, stepCount: steps.length });
+  });
+
+  app.get('/api/ai/macro/list', (_req, res) => {
+    res.json({
+      ok: true,
+      recording: recordingMacroName,
+      macros: Array.from(macros.entries()).map(([name, steps]) => ({ name, stepCount: steps.length })),
+    });
+  });
+
+  app.post('/api/ai/macro/play', async (req, res) => {
+    const name = String(req.body?.name || '').trim();
+    const slot = getSlot(req.body?.slot || 1);
+    const steps = macros.get(name);
+    if (!steps) {
+      res.status(404).json({ error: `Macro "${name}" not found` });
+      return;
+    }
+    if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN) {
+      res.status(409).json({ error: `Slot ${slot.id} is not connected.` });
+      return;
+    }
+    if (!slot.controlAllowed) {
+      res.status(403).json({ error: `Control is NOT granted yet on slot ${slot.id}.` });
+      return;
+    }
+    const sendPhone = (obj) => slot.phoneSocket.send(JSON.stringify(obj));
+    for (const step of steps) {
+      if (!slot.phoneSocket || slot.phoneSocket.readyState !== WebSocket.OPEN || !slot.controlAllowed) break;
+      if (step.kind === 'tap') {
+        sendPhone({ type: 'input', evt: { t: 'down', b: 'left', x: step.x, y: step.y } });
+        await new Promise((r) => setTimeout(r, 60));
+        sendPhone({ type: 'input', evt: { t: 'up', b: 'left', x: step.x, y: step.y } });
+      } else if (step.kind === 'tap-node' && Array.isArray(slot.lastUiTree)) {
+        const q = String(step.query || '').toLowerCase();
+        const match = slot.lastUiTree.find((n) =>
+          String(n.text || '').toLowerCase().includes(q) ||
+          String(n.desc || '').toLowerCase().includes(q) ||
+          String(n.id || '').toLowerCase().includes(q)
+        );
+        if (match) {
+          const x = Math.max(0, Math.min(1, Number(match.cx) || 0.5));
+          const y = Math.max(0, Math.min(1, Number(match.cy) || 0.5));
+          sendPhone({ type: 'input', evt: { t: 'down', b: 'left', x, y } });
+          await new Promise((r) => setTimeout(r, 60));
+          sendPhone({ type: 'input', evt: { t: 'up', b: 'left', x, y } });
+        }
+      } else if (step.kind === 'clipboard') {
+        sendPhone({ type: 'clipboard-sync', text: step.text, autoPaste: Boolean(step.autoPaste) });
+      } else if (step.kind === 'global') {
+        sendPhone({ type: 'android-action', global: step.action });
+      }
+      await new Promise((r) => setTimeout(r, 180));
+    }
+    res.json({ ok: true, played: name, slot: slot.id, stepCount: steps.length });
   });
 
   const server = http.createServer(app);

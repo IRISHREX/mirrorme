@@ -142,6 +142,10 @@ export default function LaptopViewer({
   const scrollRidgeOffsetRef = useRef(0);
   const butterflyLastMoveRef = useRef(0);
   const [activeWing, setActiveWing] = useState<'left' | 'right' | null>(null);
+  const [sniperMode, setSniperMode] = useState(false);
+  const [showQuickRing, setShowQuickRing] = useState(false);
+  const [stageZoom, setStageZoom] = useState<1 | 1.5 | 2>(1);
+  const localCursorPos = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
   const idleDimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const wakeButterfly = () => {
@@ -549,10 +553,12 @@ export default function LaptopViewer({
       if (!st) return;
       const maxX = Math.max(40, boxW * 0.42);
       const maxY = Math.max(40, boxH * 0.42);
-      const nx = Math.max(-maxX, Math.min(maxX, st.ox + (e.nativeEvent.pageX - st.px)));
-      const ny = Math.max(-maxY, Math.min(maxY, st.oy + (e.nativeEvent.pageY - st.py)));
+      const sensitivity = sniperMode ? 0.25 : 1.0;
+      const nx = Math.max(-maxX, Math.min(maxX, st.ox + (e.nativeEvent.pageX - st.px) * sensitivity));
+      const ny = Math.max(-maxY, Math.min(maxY, st.oy + (e.nativeEvent.pageY - st.py) * sensitivity));
       butterflyOffsetRef.current = { x: nx, y: ny };
       butterflyPos.setValue({ x: nx, y: ny });
+      localCursorPos.setValue({ x: nx, y: ny });
 
       const now = Date.now();
       if (now - butterflyLastMoveRef.current >= 16) {
@@ -606,9 +612,23 @@ export default function LaptopViewer({
     }, 65);
   };
 
+  const cycleStageZoom = () => {
+    setStageZoom((z) => (z === 1 ? 1.5 : z === 1.5 ? 2 : 1));
+    wakeButterfly();
+  };
+
   const renderMousePadOverlay = (boxW = stageSize.w, boxH = stageSize.h) =>
     showMousePad && ctrlGranted ? (
       <View style={styles.mouseOverlay} pointerEvents="box-none">
+        {/* Zero-latency local predicted cursor dot (#4) */}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.localCursorDot,
+            sniperMode && styles.localCursorSniper,
+            { transform: [{ translateX: localCursorPos.x }, { translateY: localCursorPos.y }] },
+          ]}
+        />
         <Animated.View
           style={[
             styles.butterflyWrap,
@@ -618,14 +638,70 @@ export default function LaptopViewer({
             },
           ]}
         >
-          {/* Floating mini close / antenna bar */}
-          <View style={styles.butterflyTopRow}>
-            <View style={styles.butterflyDragPill} {...butterflyBodyHandlers(boxW, boxH)}>
-              <View style={styles.antennaDot} />
-              <Text style={styles.butterflyDragText}>MOVE</Text>
-              <View style={styles.antennaDot} />
+          {/* Radial Quick Action Strip (#1: toggled by long-pressing a wing) */}
+          {showQuickRing && (
+            <View style={styles.quickRingRow}>
+              <Pressable
+                style={styles.quickChip}
+                onPress={() => {
+                  sendInput({ t: 'key', k: 'Escape', down: true });
+                  sendInput({ t: 'key', k: 'Escape', down: false });
+                  setShowQuickRing(false);
+                }}
+              >
+                <Text style={styles.quickChipText}>ESC</Text>
+              </Pressable>
+              <Pressable
+                style={styles.quickChip}
+                onPress={() => {
+                  sendJson({ type: 'android-action', global: 'back' });
+                  setShowQuickRing(false);
+                }}
+              >
+                <Text style={styles.quickChipText}>BACK</Text>
+              </Pressable>
+              <Pressable
+                style={styles.quickChip}
+                onPress={() => {
+                  sendInput({ t: 'key', k: 'Tab', down: true });
+                  sendInput({ t: 'key', k: 'Tab', down: false });
+                  setShowQuickRing(false);
+                }}
+              >
+                <Text style={styles.quickChipText}>TAB</Text>
+              </Pressable>
+              <Pressable
+                style={styles.quickChip}
+                onPress={() => {
+                  sendInput({ t: 'key', k: 'Enter', down: true });
+                  sendInput({ t: 'key', k: 'Enter', down: false });
+                  setShowQuickRing(false);
+                }}
+              >
+                <Text style={styles.quickChipText}>ENT</Text>
+              </Pressable>
             </View>
-            <Pressable style={styles.butterflyCloseBtn} onPress={() => setShowMousePad(false)}>
+          )}
+
+          {/* Floating mini antenna bar: Sniper (0.25x) | MOVE | Zoom | Close */}
+          <View style={styles.butterflyTopRow}>
+            <Pressable
+              style={[styles.miniPillBtn, sniperMode && styles.miniPillBtnActive]}
+              onPress={() => { setSniperMode((v) => !v); wakeButterfly(); }}
+            >
+              <Text style={[styles.miniPillBtnText, sniperMode && { color: '#0b0e14' }]}>
+                {sniperMode ? '0.25×' : '1×'}
+              </Text>
+            </Pressable>
+            <View style={styles.butterflyDragPill} {...butterflyBodyHandlers(boxW, boxH)}>
+              <View style={[styles.antennaDot, sniperMode && { backgroundColor: '#38bdf8' }]} />
+              <Text style={[styles.butterflyDragText, sniperMode && { color: '#38bdf8' }]}>MOVE</Text>
+              <View style={[styles.antennaDot, sniperMode && { backgroundColor: '#38bdf8' }]} />
+            </View>
+            <Pressable style={styles.miniPillBtn} onPress={cycleStageZoom}>
+              <Text style={styles.miniPillBtnText}>Z{stageZoom}</Text>
+            </Pressable>
+            <Pressable style={styles.butterflyCloseBtn} onPress={() => { setShowMousePad(false); setShowQuickRing(false); }}>
               <Ionicons name="close" size={11} color="#f8fafc" />
             </Pressable>
           </View>
@@ -639,19 +715,20 @@ export default function LaptopViewer({
                 activeWing === 'left' && styles.wingPressed,
               ]}
               onPress={() => clickWing('left')}
+              onLongPress={() => { setShowQuickRing((v) => !v); wakeButterfly(); }}
             >
               <Text style={styles.wingLabel}>L</Text>
               <Text style={styles.wingSub}>CLICK</Text>
             </Pressable>
 
-            <View style={styles.ballHousing}>
+            <View style={[styles.ballHousing, sniperMode && { borderColor: '#38bdf8' }]}>
               <View style={styles.scrollBall} {...scrollBallHandlers}>
                 <Animated.View
                   style={[styles.ballRidges, { transform: [{ translateY: scrollRidgeY }] }]}
                 >
-                  <View style={styles.ridgeLine} />
-                  <View style={styles.ridgeLine} />
-                  <View style={styles.ridgeLine} />
+                  <View style={[styles.ridgeLine, sniperMode && { backgroundColor: '#38bdf8' }]} />
+                  <View style={[styles.ridgeLine, sniperMode && { backgroundColor: '#38bdf8' }]} />
+                  <View style={[styles.ridgeLine, sniperMode && { backgroundColor: '#38bdf8' }]} />
                 </Animated.View>
               </View>
             </View>
@@ -663,6 +740,7 @@ export default function LaptopViewer({
                 activeWing === 'right' && styles.wingPressed,
               ]}
               onPress={() => clickWing('right')}
+              onLongPress={() => { setShowQuickRing((v) => !v); wakeButterfly(); }}
             >
               <Text style={styles.wingLabel}>R</Text>
               <Text style={styles.wingSub}>CLICK</Text>
@@ -1082,7 +1160,12 @@ export default function LaptopViewer({
             {...makeResponderHandlers(stageSize.w, stageSize.h)}
           >
             {frameUri ? (
-              <Image source={{ uri: frameUri }} style={styles.frame} resizeMode="contain" fadeDuration={0} />
+              <Image
+                source={{ uri: frameUri }}
+                style={[styles.frame, stageZoom > 1 && { transform: [{ scale: stageZoom }] }]}
+                resizeMode="contain"
+                fadeDuration={0}
+              />
             ) : (
               <View style={styles.waitWrap}>
                 <Ionicons name="desktop-outline" size={32} color="#454f62" />
@@ -1480,6 +1563,59 @@ const styles = StyleSheet.create({
     borderRadius: 1,
     backgroundColor: '#f5b301',
     opacity: 0.9,
+  },
+  localCursorDot: {
+    position: 'absolute',
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: 'rgba(245, 179, 1, 0.9)',
+    borderWidth: 1.5,
+    borderColor: '#0b0e14',
+    zIndex: 5,
+  },
+  localCursorSniper: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#38bdf8',
+  },
+  quickRingRow: {
+    flexDirection: 'row',
+    gap: 4,
+    marginBottom: 2,
+  },
+  quickChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 23, 42, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(245, 179, 1, 0.7)',
+  },
+  quickChipText: {
+    color: '#fde047',
+    fontSize: 8.5,
+    fontWeight: '900',
+    fontFamily: 'monospace',
+  },
+  miniPillBtn: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 20, 30, 0.78)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.5)',
+  },
+  miniPillBtnActive: {
+    backgroundColor: '#38bdf8',
+    borderColor: '#e0f2fe',
+  },
+  miniPillBtnText: {
+    color: '#e2e8f0',
+    fontSize: 8.5,
+    fontWeight: '900',
+    fontFamily: 'monospace',
   },
   landModalRoot: {
     flex: 1,

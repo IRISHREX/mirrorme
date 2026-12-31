@@ -117,3 +117,9 @@
   - **#4 Clipboard Sync / Paste-to-Remote:** Electron `clipboard:readText`/`writeText` IPC (`electron-main.js` + `preload.js`), `POST /api/ai/clipboard` + `ai-connector.js paste`, `clipboard-sync` forwarding in `server.js` (8 KB cap), and Android `ClipboardManager` + `autoPaste` in `ScreenMirrorService.kt`.
   - **#2 Symmetric Relay + Signaling:** `relay-server/server.js` now lets `role=sender` create & wait for `viewer` (no more `4004`), forwards `hostType`/`hostId`, advertises `webrtcSignaling`/`clipboardSync`/`codecNegotiation`, and caps signaling/clipboard JSON payloads at 64 KB.
   - **#1 Codec Negotiation:** `ScreenMirrorService.kt` advertises `codec: "jpeg"` and `audioCodec: "pcm16"` in `hello`, tracked by `laptop-gui/server.js` for backward-compatible WebCodecs H.264 / Opus upgrades. Verified `node -c` across all JS files (`ALL JS SYNTAX OK`).
+- Implemented Gemini Round-2 **#1–#5**:
+  - **#1 Butterfly Sniper Mode (`0.25×`) & Quick Action Ring:** Toggleable cyan precision mode + long-press wing quick strip (`ESC | BACK | TAB | ENT`) in `LaptopViewer.tsx`.
+  - **#2 Semantic Macro Record & Replay Engine:** `/api/ai/macro/{start,stop,list,play}` in `laptop-gui/server.js` + CLI commands (`macro-start/stop/list/play`) in `ai-connector.js`.
+  - **#3 4-Device Broadcast Mode:** `Ctrl+Shift+B` toggles mirroring inputs across all control-granted slots in `laptop-gui/public/app.js`.
+  - **#4 Zero-Latency Local Cursor + Idle-Aware Adaptive FPS:** Glowing local cursor dot inside `LaptopViewer.tsx` + `ScreenMirrorService.kt` throttles capture to `3 FPS` after `2.5s` idle and snaps back to `targetFps` on input.
+  - **#5 Privacy Curtain hook & Fixed-Scale Zoom:** `privacyCurtain` flag handled in `ScreenMirrorService.kt` + `Z1 / Z1.5 / Z2` fixed-scale canvas zoom pill on Butterfly Mouse. Verified `node -c` & `npx tsc --noEmit` (0 errors).

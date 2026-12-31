@@ -603,7 +603,27 @@ function getSlot(id = selectedSlotId) {
   return slots[Math.max(0, Math.min(MAX_DEVICES - 1, Number(id) - 1))] || slots[0];
 }
 
+// 4-Device Broadcast Mode ("Sync All") — Ctrl+Shift+B toggles mirroring inputs to all control-granted slots
+let broadcastMode = false;
+window.addEventListener('keydown', (ev) => {
+  if (ev.ctrlKey && ev.shiftKey && ev.key.toLowerCase() === 'b') {
+    ev.preventDefault();
+    broadcastMode = !broadcastMode;
+    showToast(broadcastMode ? 'Broadcast Mode ON (syncing all controlled slots)' : 'Broadcast Mode OFF');
+  }
+});
+
 function sendInputToSlot(slot, evt) {
+  if (broadcastMode) {
+    for (const s of slots) {
+      if (!s.remoteControlGranted) continue;
+      const sock = getActiveControlSocket(s);
+      if (sock && sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'input', evt }));
+      }
+    }
+    return;
+  }
   const sock = getActiveControlSocket(slot);
   if (!sock || sock.readyState !== WebSocket.OPEN) return;
   sock.send(JSON.stringify({ type: 'input', evt }));

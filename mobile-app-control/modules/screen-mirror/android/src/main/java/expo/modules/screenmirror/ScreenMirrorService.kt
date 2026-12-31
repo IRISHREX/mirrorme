@@ -118,6 +118,10 @@ class ScreenMirrorService : Service() {
   private var maxWidth: Int = 720
   @Volatile
   private var lastFrameSentMs: Long = 0L
+  @Volatile
+  private var lastActivityMs: Long = System.currentTimeMillis()
+  @Volatile
+  private var privacyCurtainEnabled: Boolean = false
 
   private var captureWidth: Int = 720
   private var captureHeight: Int = 1280
@@ -368,6 +372,7 @@ class ScreenMirrorService : Service() {
         }
         "input" -> {
           if (controlAllowed) {
+            lastActivityMs = System.currentTimeMillis()
             val evt = json.optJSONObject("evt") ?: return
             BiomechasoftAccessibilityService.instance?.handleDesktopInput(
               type = evt.optString("t", ""),
@@ -382,6 +387,7 @@ class ScreenMirrorService : Service() {
         }
         "android-action" -> {
           if (controlAllowed) {
+            lastActivityMs = System.currentTimeMillis()
             val global = json.optString("global", "")
             if (global.isNotEmpty()) {
               BiomechasoftAccessibilityService.instance?.performGlobal(global)
@@ -397,6 +403,14 @@ class ScreenMirrorService : Service() {
                 put("nodes", nodes)
                 put("ts", System.currentTimeMillis())
               })
+            }
+            if (json.has("privacyCurtain")) {
+              privacyCurtainEnabled = json.optBoolean("privacyCurtain", false)
+              updateNotification(
+                if (privacyCurtainEnabled) "Privacy curtain ON (remote control active)"
+                else "Remote control active"
+              )
+              emitStatus("mirroring", if (privacyCurtainEnabled) "Privacy curtain enabled" else "Privacy curtain disabled")
             }
           }
         }
@@ -589,7 +603,10 @@ class ScreenMirrorService : Service() {
         if (ws == null && !hasLanViewers) return@setOnImageAvailableListener
 
         val now = System.currentTimeMillis()
-        val minIntervalMs = (1000L / targetFps.coerceIn(3, 30))
+        // Idle-aware adaptive FPS (#4): drop to 3 FPS after 2.5s without input, snap back instantly on activity
+        val idle = (now - lastActivityMs) > 2500L
+        val effectiveFps = if (idle) minOf(targetFps, 3) else targetFps
+        val minIntervalMs = (1000L / effectiveFps.coerceIn(2, 30))
         if (now - lastFrameSentMs < minIntervalMs) {
           return@setOnImageAvailableListener
         }

@@ -154,6 +154,34 @@ async function postAction(body) {
     console.log(JSON.stringify(json, null, 2));
     return;
   }
+  if (cmd === 'macro-start') {
+    const res = await fetch(`${BASE}/api/ai/macro/start`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: a1 || 'macro1' }),
+    });
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'macro-stop') {
+    const res = await fetch(`${BASE}/api/ai/macro/stop`, { method: 'POST' });
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'macro-list') {
+    const res = await fetch(`${BASE}/api/ai/macro/list`);
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
+  if (cmd === 'macro-play') {
+    const res = await fetch(`${BASE}/api/ai/macro/play`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: a1 || 'macro1', slot: Number(a2) || 1 }),
+    });
+    console.log(JSON.stringify(await res.json(), null, 2));
+    return;
+  }
   console.error(`Unknown command: ${cmd}`);
   process.exit(1);
 })().catch((err) => {
