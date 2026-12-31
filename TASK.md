@@ -33,6 +33,6 @@
 - 2026-12-31 05:46 IST | completed | Implement Gemini Round-2 #1-#5: Butterfly Sniper Mode (0.25x) & Quick Ring, Semantic Macro Record/Replay, 4-Device Broadcast Mode (Ctrl+Shift+B), Local Cursor Dot + Idle Adaptive FPS, Privacy Curtain hook & Fixed-Scale Zoom
 - 2026-12-31 05:49 IST | completed | Implement Gemini Round-3 #1-#3: unified QR relayUrl payload, stuck-key & Privacy Curtain disconnect cleanup failsafe, and 1-tap Soft-Resync on live link badge
 - 2026-12-31 05:58 IST | completed | Implement Dev/IT/SecOps #1-#4: UI Selector Exporter (tap-node/Appium/Maestro), Android Telemetry + Incident Bundle, SHA-256 Hash-Chained Audit Log with auto-redaction, and AppSec/Proxy/CA Triage API+CLI
-- 2026-12-31 06:00 IST | ongoing | Full EAS Android Control APK queued (builds/2711cf0b-8b8d-4340-8e6b-3e6fe722b410, 3.3 MB upload)
+- 2026-12-31 06:00 IST | completed | Full EAS Android Control APK finished & downloaded (builds/2711cf0b-8b8d-4340-8e6b-3e6fe722b410, 416s, 87.87 MB)
 - 2026-12-31 06:03 IST | completed | Clean-reinstalled updated Desktop MSI (Biomechasoft-Setup-1.3.0.msi) & smoke-tested maxDevices=4, hasRelayInQr=True, auditValid=True, macroOk=True, selectorsOk=True
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)
