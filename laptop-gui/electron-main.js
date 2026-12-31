@@ -193,7 +193,25 @@ function startInputHelper() {
   }
 }
 
+function flushStuckInputs() {
+  if (!inputHelper || !inputHelper.stdin?.writable) return;
+  try {
+    // Release mouse buttons & modifier keys so disconnects never leave stuck input
+    const lines = [
+      'U|L|0.5|0.5',
+      'U|R|0.5|0.5',
+      'U|M|0.5|0.5',
+      `K|${VK_MAP.Control}|1`,
+      `K|${VK_MAP.Shift}|1`,
+      `K|${VK_MAP.Alt}|1`,
+      `K|${VK_MAP.Meta}|1`,
+    ];
+    inputHelper.stdin.write(`${lines.join('\n')}\n`);
+  } catch {}
+}
+
 function stopInputHelper() {
+  flushStuckInputs();
   remoteControlActive = false;
   if (inputHelper) {
     try { inputHelper.stdin.end(); } catch {}

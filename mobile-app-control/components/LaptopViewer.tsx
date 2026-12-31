@@ -1138,11 +1138,17 @@ export default function LaptopViewer({
               <Text style={styles.viewerTitle} numberOfLines={1}>
                 {remoteName || (activeLink === 'lan' ? 'LAN DEVICE' : 'RELAY DEVICE')}
               </Text>
-              <View style={[styles.linkBadge, failoverActive && styles.linkBadgeFailover]}>
+              <Pressable
+                style={[styles.linkBadge, failoverActive && styles.linkBadgeFailover]}
+                onPress={() => {
+                  sendJson({ type: 'control', action: 'resync' });
+                  setStatusMsg('Stream resync requested…');
+                }}
+              >
                 <Text style={styles.linkBadgeText}>
-                  {failoverActive ? 'LAN→RELAY' : activeLink === 'lan' ? 'WI-FI' : 'ONLINE'}
+                  {failoverActive ? 'LAN→RELAY ↻' : activeLink === 'lan' ? 'WI-FI ↻' : 'ONLINE ↻'}
                 </Text>
-              </View>
+              </Pressable>
             </View>
             <View style={styles.rowCenter}>
               <Text style={styles.viewerMeta}>

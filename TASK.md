@@ -31,4 +31,5 @@
 - 2026-12-31 05:35 IST | completed | Implement Gemini #5 Semantic Accessibility UI Tree (Kotlin dumpUiTree + Enter key, /api/ai/ui-tree, /api/ai/tap-node, ai-connector.js CLI) and push to GitHub
 - 2026-12-31 05:39 IST | completed | Implement Gemini #4 Clipboard Sync/Paste-to-Remote, #2 symmetric sender-first relay + WebRTC signaling hook, and #1 codec/audioCodec capability negotiation (skipped #3)
 - 2026-12-31 05:46 IST | completed | Implement Gemini Round-2 #1-#5: Butterfly Sniper Mode (0.25x) & Quick Ring, Semantic Macro Record/Replay, 4-Device Broadcast Mode (Ctrl+Shift+B), Local Cursor Dot + Idle Adaptive FPS, Privacy Curtain hook & Fixed-Scale Zoom
+- 2026-12-31 05:49 IST | completed | Implement Gemini Round-3 #1-#3: unified QR relayUrl payload, stuck-key & Privacy Curtain disconnect cleanup failsafe, and 1-tap Soft-Resync on live link badge
 - 2026-12-26 20:34 IST | completed | Create AGENT.md, MEMORY.md (<=500-line rolling log), and TASK.md (one-liner tracker)

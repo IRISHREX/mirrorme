@@ -123,3 +123,7 @@
   - **#3 4-Device Broadcast Mode:** `Ctrl+Shift+B` toggles mirroring inputs across all control-granted slots in `laptop-gui/public/app.js`.
   - **#4 Zero-Latency Local Cursor + Idle-Aware Adaptive FPS:** Glowing local cursor dot inside `LaptopViewer.tsx` + `ScreenMirrorService.kt` throttles capture to `3 FPS` after `2.5s` idle and snaps back to `targetFps` on input.
   - **#5 Privacy Curtain hook & Fixed-Scale Zoom:** `privacyCurtain` flag handled in `ScreenMirrorService.kt` + `Z1 / Z1.5 / Z2` fixed-scale canvas zoom pill on Butterfly Mouse. Verified `node -c` & `npx tsc --noEmit` (0 errors).
+- Implemented Gemini Round-3 **#1–#3**:
+  - **#1 Unified QR Pairing:** Added `relayUrl` to Desktop `/api/session` QR payloads in `laptop-gui/server.js`.
+  - **#2 Disconnect Cleanup Failsafe:** Added `flushStuckInputs()` in `laptop-gui/electron-main.js` (releases L/R/M mouse buttons + Ctrl/Shift/Alt/Meta keys on disconnect/panic) and automatic `privacyCurtainEnabled = false` cleanup in `ScreenMirrorService.kt` on stop/disconnect.
+  - **#3 1-Tap Soft-Resync:** Live `WI-FI ↻` / `ONLINE ↻` / `LAN→RELAY ↻` pill in `LaptopViewer.tsx` sends `{ type: 'control', action: 'resync' }`; `ScreenMirrorService.kt` wakes FPS and forces an immediate fresh frame. Verified `node -c` & `npx tsc --noEmit` (0 errors).

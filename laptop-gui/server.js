@@ -169,6 +169,7 @@ function createMirrorServer(options = {}) {
       host: active.address,
       port: activePort,
       token: slot.token,
+      relayUrl: options.relayUrl || 'wss://biomechasoft-relay.onrender.com',
       name: `${os.hostname()} #${slot.id}`,
       slot: slot.id,
     };

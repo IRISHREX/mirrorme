@@ -283,8 +283,11 @@ class ScreenMirrorService : Service() {
 
       override fun onClose(conn: org.java_websocket.WebSocket, code: Int, reason: String?, remote: Boolean) {
         lanViewers.remove(conn)
-        if (lanViewers.isEmpty() && controlAllowed) {
-          setRemoteControlAllowed(false, "Controller disconnected")
+        if (lanViewers.isEmpty()) {
+          privacyCurtainEnabled = false
+          if (controlAllowed) {
+            setRemoteControlAllowed(false, "Controller disconnected")
+          }
         }
       }
 
@@ -316,11 +319,17 @@ class ScreenMirrorService : Service() {
         "control" -> {
           when (json.optString("action")) {
             "stop" -> {
+              privacyCurtainEnabled = false
               stopEverything()
               stopSelf()
             }
             "pause" -> setPaused(true)
             "resume" -> setPaused(false)
+            "resync" -> {
+              lastActivityMs = System.currentTimeMillis()
+              lastFrameSentMs = 0L
+              sendWsStatus(if (paused) "paused" else "mirroring", "Resynced stream")
+            }
             "audioMode" -> setAudioMode(json.optString("mode", audioMode))
             "config" -> updateConfig(
               json.optInt("fps", targetFps),
